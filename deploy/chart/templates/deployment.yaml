@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels: { app: {{ .Release.Name }} }
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"     # application after the database
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: { app: {{ .Release.Name }} }
+  template:
+    metadata:
+      labels: { app: {{ .Release.Name }} }
+    spec:
+      containers:
+        - name: app
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - name: JOBHUNT_DB_URL
+              value: "jdbc:postgresql://{{ .Release.Name }}-db-rw:5432/jobhunt"
+            - name: JOBHUNT_DB_USER
+              valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-db-app, key: username } }
+            - name: JOBHUNT_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-db-app, key: password } }
+            - name: SPRING_DOCKER_COMPOSE_ENABLED
+              value: "false"
+          # Startup: give the JVM time on a small CPU limit before liveness checks start (up to 150 s).
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 30
+          # Liveness: restart the container if it hangs.
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+          # Readiness: send traffic only when the app (incl. DB connection) is ready.
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

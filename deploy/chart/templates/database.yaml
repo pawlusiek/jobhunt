@@ -1,0 +1,21 @@
+# PostgreSQL managed by the CloudNativePG operator (installed from the homelab repo).
+# The operator creates:
+#   - Service  {{ .Release.Name }}-db-rw  (read-write endpoint)
+#   - Secret   {{ .Release.Name }}-db-app (generated username/password - never stored in Git)
+# PostgreSQL version: the default image of the pinned operator version (homelab: cloudnative-pg 0.30.0).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ .Release.Name }}-db
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"     # database first
+spec:
+  instances: {{ .Values.database.instances }}
+  storage:
+    size: {{ .Values.database.storage }}
+  bootstrap:
+    initdb:
+      database: jobhunt
+      owner: jobhunt
+  resources:
+    {{- toYaml .Values.database.resources | nindent 4 }}

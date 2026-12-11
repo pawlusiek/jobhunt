@@ -1,0 +1,24 @@
+# Deployed by Argo CD from the homelab repo (apps/jobhunt.yaml).
+# Change a value -> commit -> push -> Argo CD applies it.
+
+image:
+  repository: ghcr.io/pawlusiek/jobhunt
+  tag: sha-b5ca05b               # immutable sha-<commit> tag built by CI - never "main" / "latest"
+  pullPolicy: IfNotPresent
+
+replicas: 1
+
+# Deliberately small: bottlenecks are simulated with limits (docs/ROADMAP.md, "Scaling experiments").
+resources:
+  requests: { cpu: 250m, memory: 384Mi }
+  limits:   { cpu: "1",  memory: 768Mi }
+
+ingress:
+  host: jobhunt.home
+
+database:
+  instances: 1                   # 2+ = streaming replica + automatic failover (scaling experiments)
+  storage: 5Gi
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits:   { cpu: "1",  memory: 1Gi }
