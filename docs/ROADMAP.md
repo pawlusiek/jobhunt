@@ -52,7 +52,9 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 - [x] k3s v1.37 on the home server, `kubectl` from the laptop (context `jobhunt`)
 - [x] Helm on the laptop + test install (PostgreSQL in `sandbox`) - whole chain works
 - [x] Platform as code: public repo github.com/pawlusiek/homelab, Argo CD 3.6.6 self-managed (app of apps) - `root` + `argocd` Synced/Healthy
-- [ ] Next in `homelab`: cert-manager, Sealed Secrets, monitoring, `*.jobhunt.home`
+- [x] `homelab`: Ingress + `*.jobhunt.home` (hosts file), monitoring (Prometheus + Grafana), CloudNativePG operator
+- [x] JobHunt deployed by Argo CD: image from CI in GHCR, Helm chart `deploy/chart`, PostgreSQL via CloudNativePG, `http://jobhunt.home` (Week 4/5 items done early)
+- [ ] Next in `homelab`: cert-manager, Sealed Secrets; automatic image tag bump
 
 **Known issues:**
 - Spock/Groovy + ArchUnit: build `DescribedPredicate` explicitly (Groovy picks `java.util.function.Predicate.and` and ArchUnit rejects it).

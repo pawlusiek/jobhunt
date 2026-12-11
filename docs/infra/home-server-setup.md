@@ -421,11 +421,126 @@ argocd   Synced        Healthy       # Argo CD now manages itself from Git
   Change the password and delete that secret afterwards.
 - From now on: **no manual `helm install` / `kubectl apply` on the cluster** - add a file to `apps/`, commit, push.
 
+## Step 10. Names instead of port-forward: Ingress + hosts file
+
+**What:** reach every UI and the app by name (`http://argocd.jobhunt.home`, ...) instead of `kubectl port-forward`.
+
+**Why:** port-forward is a temporary tunnel that lives as long as one terminal. The target setup is: switch the
+server on -> k3s starts (system service) -> Argo CD syncs everything from Git -> open the browser and work.
+
+**How:**
+1. Traefik (built into k3s) already listens on ports 80/443 of the server. Each app gets an **Ingress** -
+   a rule "requests for host X go to Service Y". For Argo CD it is a value in `homelab/bootstrap/argocd-values.yaml`
+   (`server.ingress.enabled: true`, `ingressClassName: traefik`); monitoring and JobHunt have theirs in their own config.
+2. The laptop must know that these names mean the server. PowerShell **as Administrator**:
+   ```powershell
+   Add-Content C:\Windows\System32\drivers\etc\hosts "`n192.168.1.40  jobhunt.home argocd.jobhunt.home grafana.jobhunt.home prometheus.jobhunt.home"
+   ```
+   The `hosts` file is Windows' private address book, checked before internet DNS.
+
+**Result:** the browser sends `http://grafana.jobhunt.home` to `192.168.1.40:80`; Traefik reads the host name
+and forwards to the Grafana Service. One port, many applications.
+
+**Notes:**
+- Works only on this laptop. Other devices need the same entries - or a DNS entry in the router (later).
+- Plain HTTP for now; HTTPS comes with cert-manager.
+- Argo CD UI password: change it in *User Info -> Update Password*, then
+  `kubectl delete secret argocd-initial-admin-secret -n argocd` (the start password is no longer valid anyway).
+
+## Step 11. Monitoring through GitOps (Prometheus + Grafana)
+
+**What:** a new file `homelab/apps/monitoring.yaml` (chart kube-prometheus-stack 96.2.1) - commit, push, and
+Argo CD installs Prometheus, Grafana, node-exporter and kube-state-metrics. No `helm install`.
+
+**Why:** metrics for the server, the pods and later the application - the base for the scaling experiments
+(measure before and after every change).
+
+**How:** settings worth knowing (all in the file, with comments):
+- Grafana and Prometheus get disks (`persistence`, `storageSpec`) - dashboards, password and metrics survive restarts;
+  metrics kept for 7 days.
+- Alertmanager disabled (no alert routing yet - saves memory).
+- `kubeControllerManager / kubeScheduler / kubeProxy / kubeEtcd` disabled: k3s runs them inside one process and
+  does not expose them separately; otherwise they show as permanently "down".
+- `serviceMonitorSelectorNilUsesHelmValues: false` - Prometheus collects metrics from every namespace (JobHunt later).
+- `ServerSideApply=true` - the Prometheus CRDs are too large for a normal apply.
+
+**Grafana password - a real pitfall:** the chart generates a random admin password on **every** render, and
+Argo CD renders on every sync. Grafana stores the first one in its database, the Secret keeps changing -> login
+fails. Fix (done here):
+```powershell
+# 1. own credentials in a Secret created by hand (not in the public repo; Sealed Secrets later)
+kubectl create secret generic grafana-admin -n monitoring --from-literal=admin-user=admin --from-literal=admin-password="<password>"
+# 2. set the same password in Grafana's existing database (it reads the setting only on first start)
+kubectl exec -n monitoring deploy/monitoring-grafana -c grafana -- grafana cli admin reset-admin-password "<password>"
+# 3. in apps/monitoring.yaml: grafana.admin.existingSecret: grafana-admin  -> commit, push
+```
+
+**Result:** application `monitoring` Synced / Healthy; `http://grafana.jobhunt.home` works. Good first dashboard:
+*Kubernetes / Compute Resources / Cluster*.
+
+## Step 12. Database operator: CloudNativePG
+
+**What:** `homelab/apps/cloudnative-pg.yaml` (chart 0.30.0, operator 1.31.0) - only the operator.
+
+**Why:** an operator is a program in the cluster that knows how to run PostgreSQL: creates databases from a short
+`Cluster` description, generates passwords into a Secret (nothing in Git), restarts, backups, replicas, failover.
+Each application declares its own database in its own chart.
+
+**Result:** application `cloudnative-pg` Synced / Healthy, operator pod in namespace `cnpg-system`.
+
+## Step 13. JobHunt in the cluster
+
+**What:** CI builds a container image, the app repo has a Helm chart, and one file in `homelab` tells Argo CD to
+deploy it.
+
+**Why:** from now on a merge to `main` of `jobhunt` produces an image; changing the image tag in the chart is a
+commit; Argo CD rolls it out. No manual deployments.
+
+**How:**
+1. **Image** - `jobhunt/.github/workflows/ci.yml`, job `image` (only on `main`, only if tests passed):
+   `./mvnw spring-boot:build-image` (Cloud Native Buildpacks: no Dockerfile, layered, non-root) and push to
+   `ghcr.io/pawlusiek/jobhunt` with tags `sha-<7 chars of commit>` (immutable - used for deployment) and `main`.
+   Login to GHCR uses the workflow's built-in `GITHUB_TOKEN` - no secret to manage.
+2. **Make the package public** - github.com/users/pawlusiek/packages/container/jobhunt/settings -> Danger Zone ->
+   Change visibility -> Public. Package visibility is **separate** from repository visibility. Check anonymously:
+   ```powershell
+   curl.exe -s -o NUL -w "%{http_code}`n" "https://ghcr.io/token?scope=repository:pawlusiek/jobhunt:pull"   # 200 = public, 401 = private
+   ```
+3. **Chart** - `jobhunt/deploy/chart`:
+   - `values.yaml` - image tag (`sha-b5ca05b`), replicas, deliberately small resource limits, host `jobhunt.home`, database size;
+   - `templates/database.yaml` - CloudNativePG `Cluster` (database + owner `jobhunt`, generated Secret
+     `jobhunt-db-app`, Service `jobhunt-db-rw`), `sync-wave: 0` = created first;
+   - `templates/deployment.yaml` - the app; DB credentials from the generated Secret; startup probe (up to 150 s
+     for the JVM on a small CPU limit), liveness, readiness; `sync-wave: 1` = after the database;
+   - `templates/service.yaml`, `templates/ingress.yaml` - `http://jobhunt.home`.
+4. **Deploy** - `homelab/apps/jobhunt.yaml`: Argo CD Application with source = `jobhunt` repo, path `deploy/chart`.
+   The app repo owns *what* is deployed (chart, image tag); the platform repo owns *that* it is deployed and where.
+5. Push the chart first (`jobhunt`), then `apps/jobhunt.yaml` (`homelab`).
+
+**Result - this setup:**
+```
+jobhunt-db-1              1/1   Running     # PostgreSQL from CloudNativePG
+jobhunt-bbb6cf6d4-xxxxx   1/1   Running     # the application
+
+POST http://jobhunt.home/api/v1/candidates  -> 201 Created
+Location: http://jobhunt.home/api/v1/candidates/e3658ef6-...
+```
+Request path: laptop -> hosts file -> 192.168.1.40:80 -> Traefik -> Ingress -> Service -> app pod ->
+Service `jobhunt-db-rw` -> PostgreSQL.
+
+**Notes:**
+- `ImagePullBackOff` with `failed to fetch anonymous token ... 401 Unauthorized` = the GHCR package is private.
+  After making it public, `kubectl delete pod -n jobhunt -l app=jobhunt` to retry immediately.
+- Logs: `kubectl logs -n jobhunt deploy/jobhunt` (`-f` live, `--previous` before the last restart,
+  `--tail=40` only the end). No logs yet (pod waiting) -> `kubectl describe pod ...`, section *Events*.
+- The image tag is bumped by hand for now; automatic bump after each build is planned for week 5.
+
 ---
 
 ## Next steps (documented as they are done)
-- [ ] Platform components through `homelab` (each one = a file in `apps/`): cert-manager, Sealed Secrets,
-      monitoring (Prometheus + Grafana), local DNS `*.jobhunt.home` + ingress for the Argo CD UI
+- [ ] cert-manager (HTTPS), Sealed Secrets (encrypted secrets in Git - then the Grafana Secret moves there)
+- [ ] Automatic image tag bump after each CI build
+- [ ] DNS entries in the router instead of the laptop's hosts file
 - [ ] Optional: Wake-on-LAN (BIOS + `ethtool`) to switch the server on from the laptop
 - [ ] Optional: Tailscale for access from outside home - **never** forward port 22 or 6443 on the router
 
@@ -437,4 +552,7 @@ argocd   Synced        Healthy       # Argo CD now manages itself from Git
 | Server unreachable after reboot | wait ~1 min; check the IP reservation in the router and `ip -4 addr` on the server |
 | kubectl: certificate not valid for 192.168.1.40 | k3s installed without `--tls-san` - reinstall with the flags from step 6 |
 | Argo CD application stuck `Unknown` / `OutOfSync` | repo URL or path wrong, YAML rejected by the API - see the Diff / events in the Argo CD UI |
+| Pod `ImagePullBackOff`, `401 Unauthorized` from ghcr.io | the container package is private - make it public (step 13) |
+| Grafana: invalid username or password | chart regenerates the password on every Argo CD sync - step 11 |
+| `http://*.jobhunt.home` does not open | entry missing in the hosts file, or no Ingress for that host (`kubectl get ingress -A`) |
 | kubectl: connection refused on 6443 | k3s not running (`systemctl status k3s` on the server) or firewall (`ufw`) |
