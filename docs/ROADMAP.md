@@ -1,7 +1,8 @@
 # JobHunt - roadmap
 
-10-week plan, 14.12.2026 - 19.02.2027. Rhythm: Mon-Fri, lab block 12:30-16:30 (spec -> agent PR -> review),
-daily 16:30 PR review + specs for tomorrow, Friday weekly retro. Weekends off.
+10-week plan, 14.12.2026 - 19.02.2027 (goal: new job from March 2027). Rhythm Mon-Fri: 9:00-11:30 current
+contract work, then system design study, lab block 14:15-17:15 (spec -> agent PR -> review), 17:15
+daily PR review + specs for tomorrow, Friday weekly retro. Weekends off.
 Holidays without work: 24-25.12, 1.01, 6.01.
 
 Roles: **architect** (me) - ADRs, module boundaries, domain model, review, standards; hard parts by hand
@@ -10,6 +11,22 @@ optimistic locking, idempotency keys, Kafka consumers: at-least-once + DLQ, Comp
 Spock specs). **Agents** - frontend, CRUD, portal adapters, migrations, Dockerfile, Helm, CI, tests, docs.
 
 Rule: a mistake an agent makes twice becomes a rule in `CLAUDE.md`, an ArchUnit rule or a skill.
+
+## Scaling experiments (from week 5 on)
+JobHunt is written first (weeks 1-4: coding practice), then scaled step by step to practice system design on a
+real system. Every new building block (Redis, Kafka/Redpanda, a new service, read replicas, HPA, rate limiting)
+enters through the same loop - **no component without a measurement before and after**:
+
+1. **Load** - k6 scenario in `load-tests/` (e.g. 200 virtual users searching offers), run from the laptop.
+2. **Measure** - Grafana: p95 latency, error rate, throughput, CPU / memory per pod, DB connections and query time.
+3. **Find the bottleneck** - name it with numbers ("DB at 100% CPU at 120 rps, p95 = 800 ms").
+4. **Decide** - ADR with alternatives; the ADR has a *Measurements* section.
+5. **Change and measure again** - same k6 scenario, numbers before/after in the ADR.
+
+**Bottlenecks are simulated with Kubernetes resource limits.** The cluster is one 8-core machine, so the app
+and its dependencies get deliberately small `requests`/`limits` (e.g. app pod 0.5 CPU / 512 Mi, PostgreSQL
+1 CPU / 1 Gi). Saturation then shows up at realistic load, and the effect of every change is clearly visible.
+Limits are part of the experiment and documented in the ADR (what was limited, to what, and why).
 
 ---
 
@@ -22,16 +39,19 @@ Rule: a mistake an agent makes twice becomes a rule in `CLAUDE.md`, an ArchUnit 
 - [x] `CLAUDE.md`, subagents (`backend`, `tester`, `reviewer`), issue/PR templates, CI workflow
 - [x] ADR-000 (lab), ADR-001 (modular monolith + hexagonal), ADR-002 (stack)
 - [x] App starts locally, `POST /api/v1/candidates` returns 201
-- [x] `mvn verify` green locally: 37 specs (ArchitectureSpec, CandidateSpec, EmailSpec, CandidateApiIT on Testcontainers)
+- [x] `mvn verify` green locally: 38 specs (ArchitectureSpec, CandidateSpec, EmailSpec, CandidateApiIT on Testcontainers)
 
 **Next:**
 - [x] Maven Wrapper 3.10.3 generated (runs on JDK 25)
-- [ ] `./mvnw verify` green with the wrapper (JAVA_HOME must point to JDK 25)
-- [ ] Move `_setup/github` -> `.github`, `_setup/claude` -> `.claude`
-- [ ] `git init`, first commit, public GitHub repo `jobhunt`, push, CI green
-- [ ] `/install-github-app` in Claude Code (`@claude` in issues -> PR)
+- [ ] `./mvnw verify` green with the wrapper (JAVA_HOME must point to JDK 25 - set it permanently in Windows)
+- [x] Public repo github.com/pawlusiek/jobhunt, first commit pushed
+- [x] CI green on GitHub Actions (first run 59 s)
+- [x] Claude GitHub App + workflows (`@claude` in issues/PRs, automatic PR review) - PR #1 merged
 - [ ] First agent issues: (1) all API errors as ProblemDetail (malformed JSON, validation with field list, type mismatch) + IT; (2) edit profile endpoint (`PATCH /api/v1/candidates/{id}`)
-- [ ] Home server: Linux + k3s + Helm (local kube contexts cleaned up first)
+- [x] Home server prepared: Ubuntu 24.04, 8 cores / 15 GB RAM, SSH with key (`ssh jobhunt`) - see `docs/infra/home-server-setup.md`
+- [x] k3s v1.37 on the home server, `kubectl` from the laptop (context `jobhunt`)
+- [x] Helm on the laptop + test install (PostgreSQL in `sandbox`) - whole chain works
+- [ ] Platform as code: `homelab` repo + Argo CD bootstrap, then cert-manager, Sealed Secrets, monitoring, `*.jobhunt.home`
 
 **Known issues:**
 - Spock/Groovy + ArchUnit: build `DescribedPredicate` explicitly (Groovy picks `java.util.function.Predicate.and` and ArchUnit rejects it).
@@ -105,6 +125,8 @@ Missing something? Move to week 5 at the cost of the second portal, not CI / Arg
 - [ ] Second portal + offer deduplication (hash: company + title + city)
 - [ ] By hand: idempotent import (unique constraint + upsert), optimistic locking
 - [ ] AI review of PRs in Actions as a required check
+- [ ] Measurement baseline: kube-prometheus-stack (Prometheus + Grafana) via `homelab`, app metrics via Actuator /
+      Micrometer, first k6 scenario (search), resource limits on app + DB -> **baseline numbers in `docs/perf/`**
 
 **Checklist:** ☐ merge -> new version on k3s with no manual steps ☐ 2 portals, 0 duplicates
 
@@ -124,10 +146,11 @@ System design: Online Auction, Flash Sale, Payment System, Metrics Monitoring (+
 System design: Ad Click Aggregator, YouTube Top K, FB News Feed, WhatsApp.
 
 ## Week 7 (25-29.01) - Cache + notifications + observability -> portfolio v1
-- [ ] Redis: search result cache + rate limiter for portal requests
+- [ ] Redis: search result cache + rate limiter for portal requests - ADR with k6 numbers before/after
+- [ ] Horizontal scaling: app `replicas` + HPA on CPU; measure where the next bottleneck moves (usually the DB)
 - [ ] Service `notifications` (consumes events, sends alerts)
 - [ ] Resilience4j on portal adapters: timeout, retry with backoff, circuit breaker
-- [ ] Observability: kube-prometheus-stack, Loki, OpenTelemetry (tracing through Kafka), Grafana dashboard
+- [ ] Observability: Loki (logs), OpenTelemetry (tracing through Kafka), JobHunt Grafana dashboard (metrics from week 5)
 - [ ] Portfolio: README (problem, architecture, how to run), C4 (context + containers), ADR list,
       section "how I work with a team of agents"
 
@@ -169,5 +192,42 @@ System design: Strava, Local Delivery, LeetCode, ChatGPT.
 ☐ monolith + importer, notifications, matching services on k3s (Argo CD) ☐ AI matching with eval in CI,
 MCP server, Keycloak ☐ case study + demo video + C4 + ADRs
 
-**Later / optional:** OpenSearch, interview slot booking with limited seats (concurrency, locking),
-k6 load tests, sharding.
+---
+
+## After the plan: playground backlog
+
+After 19.02 JobHunt stays as a playground for deeper Kubernetes and agentic AI work. No dates; pick what is
+useful at the moment. Each item ends with an ADR or a short note in `docs/` - the point is learning, not features.
+
+### Product leftovers
+- [ ] OpenSearch instead of Postgres full-text (compare relevance and latency, ADR)
+- [ ] Interview slot booking with limited seats (concurrency, locking, Ticketmaster-style)
+- [ ] Read replicas (CloudNativePG) + PgBouncer; capacity notes; sharding experiment on offers
+
+### Public demo
+- [ ] Small cloud VPS with k3s as a `demo` environment; Argo CD deploys the same repo to two clusters
+      (home = dev, cloud = demo) - one GitOps pipeline, two environments
+- [ ] Alternative: Cloudflare Tunnel from the home server (own domain, HTTPS, no open ports on the router)
+- [ ] Demo hardening: login required, synthetic data only (no real CVs / personal data), rate limiting, WAF rules
+
+### Kubernetes, deeper
+- [ ] "Kubernetes the hard way" lab: 3 VMs on the server (1 control plane + 2 workers), cluster built with kubeadm
+      (containerd, etcd, Cilium) - understand the building blocks, CKA-style troubleshooting
+- [ ] Second node (`k3s agent` on an old laptop / Raspberry Pi): scheduling, node failure, pod disruption budgets
+- [ ] cert-manager (TLS), External Secrets, NetworkPolicies (deny-by-default between namespaces)
+- [ ] Policy as code: Kyverno (e.g. no `latest` images, resource limits required)
+- [ ] Backups and restore drills: Velero, CloudNativePG backups to MinIO
+- [ ] KEDA (scale consumers on Kafka lag), Vertical Pod Autoscaler
+- [ ] Service mesh experiment (Linkerd): mTLS, retries, traffic splitting / canary with Argo Rollouts
+- [ ] Write a small Kubernetes operator in Java (Java Operator SDK)
+- [ ] Chaos testing (kill pods / node, Chaos Mesh) + runbooks
+
+### Agentic AI, deeper
+- [ ] Local LLM on the server (Ollama) behind the same port as the cloud model - compare cost / quality
+- [ ] Multi-agent workflows: planner -> implementer -> tester -> reviewer, with hand-offs and human approval gates
+- [ ] Agents in the cluster: Kubernetes Jobs that pick up `agent` issues, run in isolated namespaces, open PRs
+- [ ] Self-healing CI: an agent that reads a failed CI run, proposes a fix PR, never merges by itself
+- [ ] AI on-call: agent with read-only MCP access to Grafana / Loki / kubectl that writes an incident summary
+- [ ] MCP gateway: one place for auth, rate limits and audit of all tool calls; tool permission scopes
+- [ ] Agent evals: task suite + scoring for "issue -> mergeable PR" rate, cost and time per task
+- [ ] Guardrails: prompt injection tests against our own agents and MCP tools; secrets never in agent context
