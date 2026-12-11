@@ -47,6 +47,8 @@ Java 25, Spring Boot 4.2, Maven, PostgreSQL 17, Flyway. Tests: Spock 2.5 (Groovy
 
 ## Workflow
 - One issue = one PR, small and focused. Branch: `feat/<issue-number>-short-name` or `fix/...`.
+- New or changed endpoint -> update `postman/jobhunt.postman_collection.json` in the same PR (request + tests,
+  happy path and main error cases). There is no frontend yet; the collection is how the API is tried by hand.
 - Conventional commits: `feat(profile): ...`, `fix(offers): ...`, `test: ...`, `docs: ...`, `chore: ...`.
 - PR description: what and why, how it was tested, anything you were unsure about.
 - Do **not**: change `ArchitectureSpec`, ADRs, the domain model's public API, `pom.xml` dependencies or CI
