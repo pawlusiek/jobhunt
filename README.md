@@ -17,7 +17,7 @@ the domain model, the guardrails and the review.
 - Modular monolith: `profile`, `offers`, `alerts` - independent modules
 - Hexagonal modules: `domain` (plain Java) <- `application` (use cases, ports) <- `adapter`
 - Architecture rules are executable: [`ArchitectureSpec`](src/test/groovy/dev/jobhunt/architecture/ArchitectureSpec.groovy)
-- Decisions: [`docs/adr`](docs/adr)
+- Decisions: [`docs/adr`](docs/adr) · Home server: [`docs/infra/home-server-setup.md`](docs/infra/home-server-setup.md)
 
 ## How the agent team works
 1. Architect writes a spec (issue from the *Agent task* template) or an ADR.

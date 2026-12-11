@@ -26,7 +26,7 @@ jobs:
       - name: Make wrapper executable
         run: chmod +x mvnw
 
-      # unit tests + ArchUnit (surefire) + *IT integration tests with Testcontainers (failsafe)
+      # unit specs + ArchitectureSpec (surefire) + *IT integration specs with Testcontainers (failsafe)
       - name: Build and test
         run: ./mvnw -B -ntp verify
 
@@ -38,3 +38,42 @@ jobs:
           path: |
             target/surefire-reports
             target/failsafe-reports
+
+  # Container image for the cluster - only for main, only when tests passed.
+  # Tags: sha-<7 chars> (immutable, used by the Helm chart) and main (moving pointer, never deployed).
+  image:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Make wrapper executable
+        run: chmod +x mvnw
+
+      - name: Image tag
+        id: tag
+        run: echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # Cloud Native Buildpacks via Spring Boot: no Dockerfile, layered image, non-root user
+      - name: Build image
+        run: ./mvnw -B -ntp spring-boot:build-image -DskipTests -Dspring-boot.build-image.imageName=ghcr.io/${{ github.repository }}:${{ steps.tag.outputs.sha }}
+
+      - name: Push to GitHub Container Registry
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          IMAGE=ghcr.io/${{ github.repository }}
+          docker tag  $IMAGE:${{ steps.tag.outputs.sha }} $IMAGE:main
+          docker push $IMAGE:${{ steps.tag.outputs.sha }}
+          docker push $IMAGE:main
+          echo "### Image: \`$IMAGE:${{ steps.tag.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"

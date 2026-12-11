@@ -51,7 +51,8 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 - [x] Home server prepared: Ubuntu 24.04, 8 cores / 15 GB RAM, SSH with key (`ssh jobhunt`) - see `docs/infra/home-server-setup.md`
 - [x] k3s v1.37 on the home server, `kubectl` from the laptop (context `jobhunt`)
 - [x] Helm on the laptop + test install (PostgreSQL in `sandbox`) - whole chain works
-- [ ] Platform as code: `homelab` repo + Argo CD bootstrap, then cert-manager, Sealed Secrets, monitoring, `*.jobhunt.home`
+- [x] Platform as code: public repo github.com/pawlusiek/homelab, Argo CD 3.6.6 self-managed (app of apps) - `root` + `argocd` Synced/Healthy
+- [ ] Next in `homelab`: cert-manager, Sealed Secrets, monitoring, `*.jobhunt.home`
 
 **Known issues:**
 - Spock/Groovy + ArchUnit: build `DescribedPredicate` explicitly (Groovy picks `java.util.function.Predicate.and` and ArchUnit rejects it).

@@ -352,12 +352,80 @@ kubectl delete namespace sandbox       # ...plus the data volume (PVC), which He
   - *`resources` not set* - no CPU / memory limits, so one app can starve the others. Always set them.
 - Helm does **not** delete data volumes on `uninstall` - a safety net against losing a database by accident.
 
+## Step 9. GitOps with Argo CD (`homelab` repository)
+
+**What:** a separate public repository `homelab` describes the platform; Argo CD is installed once by hand and
+from then on keeps the cluster in sync with that repository - including itself.
+
+**Why:**
+- **GitOps** - what runs in the cluster is described in Git. A change = a commit; history of commits = history
+  of the cluster; a manual change in the cluster is reverted (*self-heal*); a dead server can be rebuilt from Git.
+- **Separate repo** - the platform (Argo CD, certificates, monitoring) is shared by all future projects;
+  applications (e.g. `jobhunt`) live in their own repositories.
+- **App of apps** - only one object is created by hand (`root`). It watches the `apps/` folder; every file
+  committed there becomes another application in the cluster. The first one is Argo CD itself.
+
+**How:**
+1. Repository layout (github.com/pawlusiek/homelab):
+   ```
+   bootstrap/argocd-values.yaml   Argo CD settings: no Dex / notifications (saves RAM), resource limits
+   bootstrap/root-app.yaml        Application "root" -> watches apps/ (automated, prune, selfHeal)
+   apps/argocd.yaml               Application "argocd" -> Argo CD Helm chart 10.20.9 + values from this repo
+   ```
+2. Find the current chart version and pin it (never `latest`):
+   ```powershell
+   helm repo add argo https://argoproj.github.io/argo-helm
+   helm repo update
+   helm search repo argo/argo-cd          # CHART VERSION 10.20.9, APP VERSION v3.6.6
+   ```
+3. Create the repository (it must exist before Argo CD reads it):
+   ```powershell
+   cd C:\REPOS\homelab
+   git init -b main; git add .; git commit -m "feat: argo cd bootstrap"
+   gh repo create homelab --public --source . --push
+   ```
+4. Bootstrap - the **only** manual `helm install` on this cluster:
+   ```powershell
+   kubectl config current-context         # must be: jobhunt
+   helm install argocd argo/argo-cd --version 10.20.9 --namespace argocd --create-namespace -f bootstrap/argocd-values.yaml
+   kubectl get pods -n argocd -w          # wait for 5 pods 1/1 Running
+   ```
+5. Hand the cluster over to Git:
+   ```powershell
+   kubectl apply -f bootstrap/root-app.yaml
+   kubectl get applications -n argocd -w
+   ```
+
+**Result - this setup:**
+```
+argocd-application-controller-0   1/1 Running    # the "brain": compares Git with the cluster, syncs
+argocd-applicationset-controller  1/1 Running    # generates applications from templates (later)
+argocd-redis                      1/1 Running    # cache
+argocd-repo-server                1/1 Running    # downloads the repo and renders manifests
+argocd-server                     1/1 Running    # API + web UI
+
+NAME     SYNC STATUS   HEALTH STATUS
+root     Synced        Healthy
+argocd   OutOfSync     Healthy       # comparing the manual Helm install with Git (labels etc.)
+argocd   Synced        Healthy       # Argo CD now manages itself from Git
+```
+
+**Notes:**
+- **Synced** = the cluster matches Git. **Healthy** = what was deployed actually works. `OutOfSync` right after a
+  commit is normal; Argo CD polls the repository about every 3 minutes (or press Refresh in the UI).
+- `prune: false` on the `argocd` application - Argo CD must never delete parts of itself by accident.
+  `ServerSideApply=true` - Argo CD's CRDs are too large for a client-side apply.
+- Web UI (temporary, until ingress + DNS): password
+  `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}"` (base64-decode it),
+  then `kubectl port-forward svc/argocd-server -n argocd 8080:80` and open `http://localhost:8080` as `admin`.
+  Change the password and delete that secret afterwards.
+- From now on: **no manual `helm install` / `kubectl apply` on the cluster** - add a file to `apps/`, commit, push.
+
 ---
 
 ## Next steps (documented as they are done)
-- [ ] Platform as code (decision: keep k3s, run it like a production cluster): Argo CD first, then everything
-      else installed by Argo from Git - cert-manager, Sealed Secrets, monitoring (Prometheus + Grafana),
-      local DNS `*.jobhunt.home`. No manual `helm install` on the cluster after the bootstrap.
+- [ ] Platform components through `homelab` (each one = a file in `apps/`): cert-manager, Sealed Secrets,
+      monitoring (Prometheus + Grafana), local DNS `*.jobhunt.home` + ingress for the Argo CD UI
 - [ ] Optional: Wake-on-LAN (BIOS + `ethtool`) to switch the server on from the laptop
 - [ ] Optional: Tailscale for access from outside home - **never** forward port 22 or 6443 on the router
 
@@ -368,4 +436,5 @@ kubectl delete namespace sandbox       # ...plus the data volume (PVC), which He
 | `ssh jobhunt` asks for a password | key not in `authorized_keys`, or wrong `IdentityFile` in `~\.ssh\config` |
 | Server unreachable after reboot | wait ~1 min; check the IP reservation in the router and `ip -4 addr` on the server |
 | kubectl: certificate not valid for 192.168.1.40 | k3s installed without `--tls-san` - reinstall with the flags from step 6 |
+| Argo CD application stuck `Unknown` / `OutOfSync` | repo URL or path wrong, YAML rejected by the API - see the Diff / events in the Argo CD UI |
 | kubectl: connection refused on 6443 | k3s not running (`systemctl status k3s` on the server) or firewall (`ufw`) |
