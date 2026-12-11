@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: jobhunt
+  # Local dev: `docker compose up` is started automatically by spring-boot-docker-compose
+  # and the datasource is wired from compose.yaml. In tests Testcontainers takes over.
+  datasource:
+    url: ${JOBHUNT_DB_URL:jdbc:postgresql://localhost:5432/jobhunt}
+    username: ${JOBHUNT_DB_USER:jobhunt}
+    password: ${JOBHUNT_DB_PASSWORD:jobhunt}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate   # schema is owned by Flyway, Hibernate only validates
+  flyway:
+    locations: classpath:db/migration
+  docker:
+    compose:
+      lifecycle-management: start-only
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true      # /actuator/health/liveness + /readiness for Kubernetes
