@@ -380,7 +380,7 @@ from then on keeps the cluster in sync with that repository - including itself.
    ```
 3. Create the repository (it must exist before Argo CD reads it):
    ```powershell
-   cd C:\REPOS\homelab
+   cd C:\REPOS\INTERVIEW\JobHunt\homelab
    git init -b main; git add .; git commit -m "feat: argo cd bootstrap"
    gh repo create homelab --public --source . --push
    ```

@@ -55,6 +55,7 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 - [x] `homelab`: Ingress + `*.jobhunt.home` (hosts file), monitoring (Prometheus + Grafana), CloudNativePG operator
 - [x] JobHunt deployed by Argo CD: image from CI in GHCR, Helm chart `deploy/chart`, PostgreSQL via CloudNativePG, `http://jobhunt.home` (Week 4/5 items done early)
 - [ ] Next in `homelab`: cert-manager, Sealed Secrets; automatic image tag bump
+- [ ] Feature workflow: first full run by hand on module `tracker`, working name `companies` (ADR-006), then skill `feature-flow` for the architect's steps - see `docs/workflow/feature-workflow.md`
 
 **Known issues:**
 - Spock/Groovy + ArchUnit: build `DescribedPredicate` explicitly (Groovy picks `java.util.function.Predicate.and` and ArchUnit rejects it).

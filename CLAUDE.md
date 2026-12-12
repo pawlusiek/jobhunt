@@ -6,7 +6,7 @@ When a task would require breaking a rule here, stop and ask in the PR/issue ins
 
 ## Project in one paragraph
 JobHunt is a job-search platform (candidate profile + CV, offers imported from job portals, search, alerts,
-later AI matching). It is also a learning lab: it starts as a **modular monolith** and is gradually split into
+a personal recruitment tracker, later AI matching). It is also a learning lab: it starts as a **modular monolith** and is gradually split into
 services (strangler pattern), deployed to a home **k3s** cluster via **Helm + Argo CD**. Decisions live in
 `docs/adr/` - read the relevant ADRs before changing structure. The plan and current status: `docs/ROADMAP.md`.
 
@@ -14,7 +14,8 @@ services (strangler pattern), deployed to a home **k3s** cluster via **Helm + Ar
 Java 25, Spring Boot 4.2, Maven, PostgreSQL 17, Flyway. Tests: Spock 2.5 (Groovy 5), Testcontainers, ArchUnit.
 
 ## Architecture rules (enforced by `ArchitectureSpec` - CI fails if broken)
-- Modules: `dev.jobhunt.<module>` (profile, offers, alerts). Modules do **not** depend on each other's internals.
+- Modules: `dev.jobhunt.<module>` (profile, offers, alerts, tracker). Modules do **not** depend on each other's internals.
+  A module with its own ADR (e.g. `tracker`: ADR-006) follows it - read it before changing the module.
 - Inside a module (hexagonal / ports & adapters):
   - `domain` - plain Java. No Spring, no JPA, no Jakarta Validation. Invariants in constructors / methods.
   - `application` - use cases. `port/in` (interfaces called by adapters), `port/out` (interfaces implemented by
@@ -30,7 +31,8 @@ Java 25, Spring Boot 4.2, Maven, PostgreSQL 17, Flyway. Tests: Spock 2.5 (Groovy
 - Records for DTOs, commands and value objects. No Lombok.
 - Time comes from the injected `Clock`, never `Instant.now()` without a clock.
 - REST: resource-based URLs under `/api/v1`, correct status codes (201 + Location on create, 404, 409, 400),
-  errors as RFC 9457 `ProblemDetail`. Lists are paginated (keyset pagination for large tables).
+  errors as RFC 9457 `ProblemDetail`. Lists are paginated (keyset pagination for large tables)
+  unless the module's ADR states otherwise (ADR-006: `tracker` lists are small by nature and not paginated).
 - Database: every schema change is a new Flyway migration `V<n>__<description>.sql`. Never edit an applied
   migration. Hibernate runs with `ddl-auto: validate`. Add indexes for every new query path and explain why
   in the PR.
