@@ -55,6 +55,13 @@ Java 25, Spring Boot 4.2, Maven, PostgreSQL 17, Flyway. Tests: Spock 2.5 (Groovy
   workflows unless the issue explicitly asks for it. Propose such changes in the PR description instead.
 - Do not add secrets, credentials or real personal data anywhere in the repo.
 
+## Kata tasks (architect's part)
+Some issues are marked **kata task**: the agent builds the scaffolding and the specs, the architect writes the core
+by hand. In those issues:
+- mark every place for the architect with `// TODO(architect): <what and why>`; do not implement it,
+- write the target-behaviour specs and annotate them `@PendingFeature(reason = "TODO(architect): ...")`,
+- keep the build green; list all `TODO(architect)` places (file:line) in the PR description.
+
 ## Owned by the architect (implement only when the issue says so)
 Domain model design, module boundaries, transactions/isolation strategy, indexing strategy, messaging
 semantics (outbox, idempotency, DLQ), concurrency.

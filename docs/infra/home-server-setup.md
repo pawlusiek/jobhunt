@@ -554,5 +554,6 @@ Service `jobhunt-db-rw` -> PostgreSQL.
 | Argo CD application stuck `Unknown` / `OutOfSync` | repo URL or path wrong, YAML rejected by the API - see the Diff / events in the Argo CD UI |
 | Pod `ImagePullBackOff`, `401 Unauthorized` from ghcr.io | the container package is private - make it public (step 13) |
 | Grafana: invalid username or password | chart regenerates the password on every Argo CD sync - step 11 |
+| Grafana pod `CreateContainerConfigError`, `secret "grafana-admin" not found` | the Secret is missing in namespace `monitoring` (created elsewhere or never created) - create it with `-n monitoring`, then `kubectl rollout restart deployment monitoring-grafana -n monitoring` (step 11) |
 | `http://*.jobhunt.home` does not open | entry missing in the hosts file, or no Ingress for that host (`kubectl get ingress -A`) |
 | kubectl: connection refused on 6443 | k3s not running (`systemctl status k3s` on the server) or firewall (`ufw`) |
