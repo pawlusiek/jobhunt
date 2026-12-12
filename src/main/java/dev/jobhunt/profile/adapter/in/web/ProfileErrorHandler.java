@@ -10,6 +10,8 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import java.net.URI;
+
 /** Maps domain errors to RFC 9457 Problem Details. Scoped to this module's controllers. */
 @RestControllerAdvice(assignableTypes = CandidateController.class)
 @Order(Ordered.HIGHEST_PRECEDENCE)
@@ -17,16 +19,22 @@ class ProfileErrorHandler {
 
     @ExceptionHandler(CandidateNotFoundException.class)
     ProblemDetail notFound(CandidateNotFoundException e) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+        var problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+        problem.setType(URI.create("urn:problem-type:candidate-not-found"));
+        return problem;
     }
 
     @ExceptionHandler({CandidateAlreadyExistsException.class, DataIntegrityViolationException.class})
     ProblemDetail conflict(RuntimeException e) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "Candidate with this email already exists");
+        var problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "Candidate with this email already exists");
+        problem.setType(URI.create("urn:problem-type:candidate-already-exists"));
+        return problem;
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
     ProblemDetail badRequest(IllegalArgumentException e) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+        var problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+        problem.setType(URI.create("urn:problem-type:invalid-parameter"));
+        return problem;
     }
 }

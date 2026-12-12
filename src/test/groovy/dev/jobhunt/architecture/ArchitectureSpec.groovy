@@ -62,6 +62,11 @@ class ArchitectureSpec extends Specification {
             classes().that().areAnnotatedWith(RestController)
                     .should().resideInAPackage('..adapter.in.web..'),
 
+            noClasses().that().resideInAPackage('dev.jobhunt.shared..')
+                    .should().dependOnClassesThat().resideInAnyPackage(
+                    'dev.jobhunt.profile..', 'dev.jobhunt.offers..', 'dev.jobhunt.alerts..', 'dev.jobhunt.tracker..')
+                    .because('shared holds only cross-cutting technical code and must not depend on any module'),
+
             slices().matching('dev.jobhunt.(*)..')
                     .should().notDependOnEachOther()
                     .because('modules communicate only via a published API or events - ' +

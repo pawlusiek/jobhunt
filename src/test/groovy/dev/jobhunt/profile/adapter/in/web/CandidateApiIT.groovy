@@ -59,8 +59,15 @@ class CandidateApiIT extends Specification {
         def body = [email: 'dup@example.com', fullName: 'Dup']
         post(body)
 
-        expect:
-        post(body).statusCode.value() == 409
+        when:
+        def r = post(body)
+
+        then:
+        r.statusCode.value() == 409
+        r.headers.contentType.isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)
+        r.body.type == 'urn:problem-type:candidate-already-exists'
+        r.body.status == 409
+        r.body.detail == 'Candidate with this email already exists'
     }
 
     def "returns 404 for unknown candidate"() {

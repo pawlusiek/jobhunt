@@ -1,7 +1,6 @@
 package dev.jobhunt.shared.web;
 
 import org.springframework.core.MethodParameter;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageConverter;
@@ -13,11 +12,14 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 import java.net.URI;
 
 /**
- * Makes sure every {@link ProblemDetail} leaving the API carries a non-default {@code type} and an
- * {@code instance}; Jackson omits {@code about:blank} types and null instances otherwise.
+ * Makes sure every {@link ProblemDetail} leaving the API carries a {@code instance} (Jackson omits
+ * null instances) and, as a generic fallback, a {@code type} when a handler set none. Handlers name the kind of error.
  */
 @RestControllerAdvice
 class ProblemDetailCompleter implements ResponseBodyAdvice<Object> {
+
+    /** Used only when a handler did not name the kind of error itself. */
+    private static final URI FALLBACK_TYPE = URI.create("urn:problem-type:error");
 
     @Override
     public boolean supports(MethodParameter returnType, Class<? extends HttpMessageConverter<?>> converterType) {
@@ -30,10 +32,7 @@ class ProblemDetailCompleter implements ResponseBodyAdvice<Object> {
             ServerHttpRequest request, ServerHttpResponse response) {
         if (body instanceof ProblemDetail problem) {
             if (problem.getType() == null || "about:blank".equals(problem.getType().toString())) {
-                var reason = HttpStatus.resolve(problem.getStatus());
-                var slug = reason == null ? "error"
-                        : reason.name().toLowerCase().replace('_', '-');
-                problem.setType(URI.create("urn:problem-type:" + slug));
+                problem.setType(FALLBACK_TYPE);
             }
             if (problem.getInstance() == null) {
                 problem.setInstance(URI.create(request.getURI().getRawPath()));
