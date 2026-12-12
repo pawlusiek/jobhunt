@@ -36,3 +36,8 @@ After every step Claude prints a short summary of what was done.
   exception to a `CLAUDE.md` rule. This check is a fixed part of phase 1.5.
 - The Socratic round per FR changed 6 of 8 requirements - keep it mandatory.
 - Write `shape-notes.md` after every phase (checkpoint), so the session can be resumed.
+- The action pushes a branch `claude/issue-N-...` and only posts a "Create PR" link - no PR, so no CI and no
+  AI review until someone clicks it. Fix: let the agent open the PR itself (change in `claude.yml`); the skill
+  checks after step 6 that a PR exists.
+- GitHub numbers issues and PRs together: PR #1 (GitHub App install) shifted file numbers 01-05 to issues
+  #2-#6. The skill always works with real GitHub numbers returned by `gh issue create`, never with file numbers.

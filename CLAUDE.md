@@ -24,6 +24,9 @@ Java 25, Spring Boot 4.2, Maven, PostgreSQL 17, Flyway. Tests: Spock 2.5 (Groovy
   - `adapter/out/persistence` - JPA entities + Spring Data repositories + adapter implementing the out port.
     JPA entities are **separate** from domain classes; map in the adapter.
 - Dependencies point inwards: adapter -> application -> domain. Controllers never touch repositories.
+- `dev.jobhunt.shared` holds **only cross-cutting technical code** (web error handling, web configuration).
+  No domain types, no business logic, no "helpers to share between modules" - modules share through ports and IDs.
+  `shared` must not depend on any module.
 - Follow the `profile` module as the reference implementation.
 
 ## Coding conventions
@@ -33,6 +36,9 @@ Java 25, Spring Boot 4.2, Maven, PostgreSQL 17, Flyway. Tests: Spock 2.5 (Groovy
 - REST: resource-based URLs under `/api/v1`, correct status codes (201 + Location on create, 404, 409, 400),
   errors as RFC 9457 `ProblemDetail`. Lists are paginated (keyset pagination for large tables)
   unless the module's ADR states otherwise (ADR-006: `tracker` lists are small by nature and not paginated).
+- Errors: `ProblemDetail.type` names the **kind of error**, not the HTTP status:
+  `urn:problem-type:<kebab-case-name>`, e.g. `candidate-already-exists`, `validation-failed`, `malformed-request`,
+  `not-found`, `internal-error`. Each domain exception gets its own type in the module's error handler.
 - Database: every schema change is a new Flyway migration `V<n>__<description>.sql`. Never edit an applied
   migration. Hibernate runs with `ddl-auto: validate`. Add indexes for every new query path and explain why
   in the PR.
