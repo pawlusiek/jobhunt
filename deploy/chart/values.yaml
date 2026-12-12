@@ -3,7 +3,7 @@
 
 image:
   repository: ghcr.io/pawlusiek/jobhunt
-  tag: sha-b5ca05b               # immutable sha-<commit> tag built by CI - never "main" / "latest"
+  tag: sha-6d97927               # immutable sha-<commit> tag built by CI - never "main" / "latest"
   pullPolicy: IfNotPresent
 
 replicas: 1
