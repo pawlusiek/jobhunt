@@ -34,6 +34,14 @@ class CandidatePersistenceAdapter implements CandidateRepository {
     }
 
     @Override
+    public Candidate save(Candidate candidate, long expectedVersion) {
+        // TODO(architect): compare expectedVersion with the stored version and throw
+        //  CandidateVersionConflictException (also translate ObjectOptimisticLockingFailureException from the
+        //  @Version column on CandidateJpaEntity, which fires on a race between read and flush).
+        throw new UnsupportedOperationException("TODO(architect)");
+    }
+
+    @Override
     public Optional<Candidate> findById(CandidateId id) {
         return jpa.findById(id.value()).map(CandidatePersistenceAdapter::toDomain);
     }

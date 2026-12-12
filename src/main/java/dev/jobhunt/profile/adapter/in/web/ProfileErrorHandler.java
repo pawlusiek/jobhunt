@@ -22,6 +22,9 @@ class ProfileErrorHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "Candidate with this email already exists");
     }
 
+    // TODO(architect): map CandidateVersionConflictException to 409 Conflict (ProblemDetail), and decide whether
+    //  ObjectOptimisticLockingFailureException (lost race at flush time) is mapped here as well. Not done on purpose.
+
     @ExceptionHandler(IllegalArgumentException.class)
     ProblemDetail badRequest(IllegalArgumentException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
