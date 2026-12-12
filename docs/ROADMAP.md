@@ -40,6 +40,7 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 - [x] ADR-000 (lab), ADR-001 (modular monolith + hexagonal), ADR-002 (stack)
 - [x] App starts locally, `POST /api/v1/candidates` returns 201
 - [x] `mvn verify` green locally: 38 specs (ArchitectureSpec, CandidateSpec, EmailSpec, CandidateApiIT on Testcontainers)
+- [x] Problem details for all API errors (#2, PR #8) - deployed as sha-6d97927, verified with Postman on the cluster
 
 **Next:**
 - [x] Maven Wrapper 3.10.3 generated (runs on JDK 25)
@@ -55,6 +56,14 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 - [x] `homelab`: Ingress + `*.jobhunt.home` (hosts file), monitoring (Prometheus + Grafana), CloudNativePG operator
 - [x] JobHunt deployed by Argo CD: image from CI in GHCR, Helm chart `deploy/chart`, PostgreSQL via CloudNativePG, `http://jobhunt.home` (Week 4/5 items done early)
 - [ ] Next in `homelab`: cert-manager, Sealed Secrets; automatic image tag bump
+- [ ] Follow-ups from PR #8 review: (1) `shared` ArchUnit rule lists modules by hand - derive it, and decide how
+      modules may use `shared` (today the slices rule forbids module -> shared); (2) domain validation errors in
+      `profile` use the generic `invalid-parameter` type - give them their own type
+- [ ] Postman (agent task): requests in `Errors` independent of run order (duplicate-email request creates its own
+      candidate in a pre-request script) + assert the `type` of every problem (convention from PR #8)
+- [ ] App: `server.shutdown: graceful` - old pods end as `Error` (exit 143) on every rollout
+- [ ] CI: bump `actions/checkout` and `actions/setup-java` to v5 (Node 20 deprecation warnings)
+- [ ] CI: `paths-ignore` for `docs/**` and `*.md` (docs-only commits build and push an image)
 - [ ] Feature workflow: first full run by hand on module `tracker`, working name `companies` (ADR-006), then skill `feature-flow` for the architect's steps - see `docs/workflow/feature-workflow.md`
 
 **Known issues:**

@@ -41,3 +41,8 @@ After every step Claude prints a short summary of what was done.
   checks after step 6 that a PR exists.
 - GitHub numbers issues and PRs together: PR #1 (GitHub App install) shifted file numbers 01-05 to issues
   #2-#6. The skill always works with real GitHub numbers returned by `gh issue create`, never with file numbers.
+- In the fix loop (step 8 -> agent push) the AI review failed: `claude-code-action` ignores events started by a
+  bot by default (loop protection). Fix: `allowed_bots: 'claude'` in `claude-code-review.yml` (only our bot,
+  never `'*'`). A plain rerun keeps the old workflow version - trigger a new event (close + reopen the PR).
+- Documentation-only commits on `main` also build and push an image (~2 min of CI). Backlog: `paths-ignore`
+  for `docs/**` and `*.md` in `ci.yml`.
