@@ -1,0 +1,30 @@
+-- PROPOSAL ONLY (kata task) - the architect decides the schema after the domain model.
+-- Flyway executes this file as an empty migration (everything is commented out).
+-- Uncomment and adjust when the domain is done. Remember indexes for every query path.
+--
+-- CREATE TABLE job_offer (
+--     id           UUID          PRIMARY KEY,
+--     source       VARCHAR(50)   NOT NULL,
+--     external_id  VARCHAR(200)  NOT NULL,
+--     title        VARCHAR(300)  NOT NULL,
+--     company      VARCHAR(200)  NOT NULL,
+--     location     VARCHAR(200),
+--     work_mode    VARCHAR(10)   NOT NULL,
+--     salary_min   NUMERIC(12,2),
+--     salary_max   NUMERIC(12,2),
+--     salary_currency CHAR(3),
+--     salary_period   VARCHAR(10),
+--     contract_type   VARCHAR(12),
+--     published_at TIMESTAMPTZ   NOT NULL,
+--     url          VARCHAR(2000) NOT NULL,
+--     version      BIGINT        NOT NULL DEFAULT 0,
+--     CONSTRAINT uk_job_offer_source_external UNIQUE (source, external_id)  -- dedup key
+-- );
+-- CREATE INDEX ix_job_offer_published_at ON job_offer (published_at DESC, id DESC);  -- keyset pagination
+--
+-- CREATE TABLE job_offer_skill (
+--     offer_id UUID         NOT NULL REFERENCES job_offer (id) ON DELETE CASCADE,
+--     skill    VARCHAR(100) NOT NULL,
+--     PRIMARY KEY (offer_id, skill)
+-- );
+-- CREATE INDEX ix_job_offer_skill_skill ON job_offer_skill (skill);
