@@ -31,6 +31,9 @@ class ProfileErrorHandler {
         return problem;
     }
 
+    // TODO(architect): map CandidateVersionConflictException to 409 Conflict (ProblemDetail), and decide whether
+    //  ObjectOptimisticLockingFailureException (lost race at flush time) is mapped here as well. Not done on purpose.
+
     @ExceptionHandler(IllegalArgumentException.class)
     ProblemDetail badRequest(IllegalArgumentException e) {
         var problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());

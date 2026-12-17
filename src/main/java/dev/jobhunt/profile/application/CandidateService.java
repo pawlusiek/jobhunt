@@ -2,6 +2,7 @@ package dev.jobhunt.profile.application;
 
 import dev.jobhunt.profile.application.port.in.GetCandidateQuery;
 import dev.jobhunt.profile.application.port.in.RegisterCandidateUseCase;
+import dev.jobhunt.profile.application.port.in.UpdateCandidateUseCase;
 import dev.jobhunt.profile.application.port.out.CandidateRepository;
 import dev.jobhunt.profile.domain.Candidate;
 import dev.jobhunt.profile.domain.CandidateAlreadyExistsException;
@@ -19,7 +20,7 @@ import java.time.Instant;
  * Allowed Spring here: @Service and @Transactional only (see ADR-001).
  */
 @Service
-class CandidateService implements RegisterCandidateUseCase, GetCandidateQuery {
+class CandidateService implements RegisterCandidateUseCase, GetCandidateQuery, UpdateCandidateUseCase {
 
     private final CandidateRepository candidates;
     private final Clock clock;
@@ -45,5 +46,22 @@ class CandidateService implements RegisterCandidateUseCase, GetCandidateQuery {
     @Transactional(readOnly = true)
     public Candidate get(CandidateId id) {
         return candidates.findById(id).orElseThrow(() -> new CandidateNotFoundException(id));
+    }
+
+    @Override
+    @Transactional
+    public Candidate update(UpdateCandidateCommand command) {
+        var candidate = candidates.findById(command.id())
+                .orElseThrow(() -> new CandidateNotFoundException(command.id()));
+        if (command.fullName() != null) {
+            candidate.rename(command.fullName());
+        }
+        if (command.changeHeadline()) {
+            candidate.changeHeadline(command.headline());
+        }
+        // TODO(architect): pass command.expectedVersion() to the repository when it is not null, i.e.
+        //  candidates.save(candidate, expectedVersion), so a stale version raises CandidateVersionConflictException.
+        //  Decide what a missing version means (see UpdateCandidateCommand) and the isolation/locking strategy.
+        return candidates.save(candidate);
     }
 }

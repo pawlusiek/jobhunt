@@ -111,6 +111,55 @@
           ]
         },
         {
+          "name": "Update candidate",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/candidates/{{candidateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "candidates",
+                "{{candidateId}}"
+              ]
+            },
+            "description": "Partial update: only provided fields change; `headline: null` or blank clears it; email is ignored. Run *Register candidate* first.\n\nPENDING (architect): the `ETag` header and `If-Match` handling are not implemented yet; the ETag test below is expected to fail until then.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Jan Nowak\",\n  \"headline\": \"Staff Engineer\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 OK\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"fields updated\", () => { const b = pm.response.json(); pm.expect(b.fullName).to.eql(\"Jan Nowak\"); pm.expect(b.headline).to.eql(\"Staff Engineer\"); });",
+                  "pm.test(\"email unchanged\", () => pm.expect(pm.response.json().email).to.eql(pm.collectionVariables.get(\"email\").trim().toLowerCase()));",
+                  "// PENDING (architect): optimistic locking",
+                  "pm.test(\"PENDING: ETag header present\", () => pm.expect(pm.response.headers.has(\"ETag\")).to.be.true);"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Errors",
           "item": [
             {
@@ -259,6 +308,57 @@
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Update with stale If-Match -> 409",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "If-Match",
+                    "value": "\"0\""
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/candidates/{{candidateId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "candidates",
+                    "{{candidateId}}"
+                  ]
+                },
+                "description": "PENDING (architect): optimistic locking is not implemented yet, so this currently does not return 409. Sends an outdated version in `If-Match`; expected 409 Conflict (ProblemDetail).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"headline\": \"Should not be saved\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "// PENDING (architect): expected once optimistic locking is implemented",
+                      "pm.test(\"PENDING: 409 Conflict\", () => pm.response.to.have.status(409));",
+                      "pm.test(\"PENDING: ProblemDetail body\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
                     ]
                   }
                 }

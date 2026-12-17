@@ -15,6 +15,12 @@ public final class Candidate {
     private static final int MAX_NAME_LENGTH = 200;
     private static final int MAX_HEADLINE_LENGTH = 220;
 
+    // TODO(architect): where does the version for optimistic locking live? Two options, deliberately left open:
+    //  (A) in this domain class (e.g. a `long version` set by restore(..), exposed via version()) - the domain
+    //      knows about versions, the adapter maps it to/from CandidateJpaEntity.version; changes the public API.
+    //  (B) only in the persistence adapter (CandidateJpaEntity already has @Version) - the domain stays unaware, but
+    //      the version must then travel beside the domain object (e.g. a wrapper/result type from the out port).
+    //  Record the decision in a short ADR.
     private final CandidateId id;
     private final Email email;
     private final Instant createdAt;
