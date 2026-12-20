@@ -13,9 +13,26 @@ slot update "Current status".
 Roles: **architect** (me) - ADRs, module boundaries, domain model, review, standards; hard parts by hand
 (domain model + ports, JPQL without N+1, indexes + EXPLAIN, keyset pagination, transactions / isolation /
 optimistic locking, idempotency keys, Kafka consumers: at-least-once + DLQ, CompletableFuture / virtual threads,
-Spock specs). **Agents** - frontend, CRUD, portal adapters, migrations, Dockerfile, Helm, CI, tests, docs.
+Spock specs). **Agents** - CRUD, MCP tools, portal adapters, migrations, Dockerfile, Helm, CI, tests, docs.
 
 Rule: a mistake an agent makes twice becomes a rule in `CLAUDE.md`, an ArchUnit rule or a skill.
+
+## Decision (20.12.2026): MCP server instead of a frontend
+JobHunt has **no web UI**. The interface is an **MCP server** that exposes the use cases as tools (search offers,
+manage profile, create alerts, tracker entries, later CV matching); I use the app through my own Claude.
+Consequences:
+- MCP is the primary inbound adapter, so it arrives early (week 4) and **grows with every feature**: a feature is done
+  when it has its REST endpoint (+ Postman) **and** its MCP tool. Tools that create or change data are in scope
+  from the start, not only read-only ones.
+- Hexagonal fit: the MCP server is just another inbound adapter calling `port/in` (like `adapter/in/web`). Where it
+  lives (per module `adapter/in/mcp` vs. one module) and the `ArchitectureSpec` rule for it is an architect decision
+  and goes into an ADR (week 4) - agents do not change `ArchitectureSpec`.
+- Open questions for that ADR: transport (streamable HTTP vs. stdio bridge), how Claude reaches `jobhunt.home` (no
+  ports are open to the internet - LAN bridge vs. Cloudflare Tunnel from the backlog), and a static token as interim
+  auth until Keycloak (week 17), because tools that write must not be open on the LAN.
+- `CLAUDE.md` still says "there is no frontend yet; the Postman collection is how the API is tried by hand" - to be
+  updated by the architect after the ADR (proposal, not done by an agent).
+- Weeks 16-17 change from "build MCP" to "harden MCP": authorization, limits, call logging, prompt-injection tests.
 
 ## Scaling experiments (from week 8 on)
 JobHunt is written first (weeks 1-7: coding practice), then scaled step by step to practice system design on a
@@ -132,23 +149,24 @@ System design: Dropbox, Job Scheduler, Web Crawler, Notification System.
 - [ ] Tue 26.01 - **[hand]** search query + GIN and composite indexes
 - [ ] Wed 27.01 - **[hand]** EXPLAIN ANALYZE before/after in `docs/perf/` (target: search < 50 ms)
 - [ ] Thu 28.01 - **[hand]** keyset pagination (#6) for offers (and candidates)
-- [ ] Fri 29.01 - **[agent]** minimal offers list UI (Thymeleaf / htmx); retro
+- [ ] Fri 29.01 - **[hand]** ADR: MCP instead of frontend (placement, transport, auth, see Decision above);
+      **[agent]** MCP server skeleton (Spring AI MCP) with the first read tool `search_offers`; connect it to my Claude; retro
 
-**Checklist:** ☐ search with filters ☐ EXPLAIN notes in `docs/perf/` ☐ keyset pagination
+**Checklist:** ☐ search with filters ☐ EXPLAIN notes in `docs/perf/` ☐ keyset pagination ☐ Claude calls `search_offers`
 
 System design: Price Tracking, News Aggregator, FB Post Search, Ticketmaster.
 
 ### Week 5 (1-5.02) - Alerts
 - [ ] Mon 1.02 - **[hand]** `alerts` domain: saved search + ports
-- [ ] Tue 2.02 - **[agent]** alerts persistence + REST + Postman
+- [ ] Tue 2.02 - **[agent]** alerts persistence + REST + Postman + MCP tools `create_alert`, `list_alerts`
 - [ ] Wed 3.02 - **[ops]** Mailpit in `homelab`; **[agent]** email sender adapter
 - [ ] Thu 4.02 - **[agent]** alert job: new offers matching a saved search -> email
-- [ ] Fri 5.02 - MVP check (milestone below) + retro
+- [ ] Fri 5.02 - **[agent]** MCP tools for profile (`get_profile`, `update_profile`, skills); MVP check (milestone below) + retro
 
 ### 🏁 Milestone: MVP on k3s (Fri 5.02)
 ☐ profile + CV upload ☐ import from 1 portal on schedule ☐ search with filters + keyset pagination
 ☐ email alerts ☐ app deployed by Argo CD at jobhunt.home ☐ CI green, ArchUnit guards the hexagon
-☐ ADRs in docs/adr ☐ I use the app for my own job search
+☐ ADRs in docs/adr ☐ MCP tools for offers, profile and alerts work from my Claude ☐ I use the app for my own job search through Claude
 Missing something? Move it on, at the cost of the second portal, not CI / Argo CD.
 
 System design: Online Auction, Flash Sale, Payment System, Metrics Monitoring.
@@ -158,7 +176,7 @@ Module `tracker` (ADR-006), run by hand once, then turned into the skill `featur
 (see `docs/workflow/feature-workflow.md`).
 - [ ] Mon 8.02 - **[hand]** `tracker` domain per ADR-006 (#7), ports
 - [ ] Tue 9.02 - **[agent]** persistence adapter + migration
-- [ ] Wed 10.02 - **[agent]** REST + Postman
+- [ ] Wed 10.02 - **[agent]** REST + Postman + MCP tools (`add_application`, `update_application_status`, `list_applications`)
 - [ ] Thu 11.02 - review, missing specs (**tester** agent), fix findings
 - [ ] Fri 12.02 - write the `feature-flow` skill from what hurt; retro
 
@@ -229,12 +247,13 @@ System design: Robinhood, Google Docs.
 ### 🏁 Milestone: Portfolio v1 (Fri 2.04)
 ☐ monolith + 2 services (importer, notifications) on k3s via Argo CD ☐ Kafka + outbox + DLQ, Redis, Resilience4j
 ☐ Grafana dashboard + trace through Kafka ☐ README + C4 + ADRs ☐ agent process described ☐ project story
+☐ everything above usable from Claude through MCP (no frontend by design)
 
 ### Week 14 (5-9.04) - AI: CV <-> offer matching (part 1)
 - [ ] Mon 5.04 - **[agent]** service `matching` skeleton, pgvector
 - [ ] Tue 6.04 - embeddings of CVs and offers
 - [ ] Wed 7.04 - offer ranking for a candidate
-- [ ] Thu 8.04 - LLM: short "why it matches / what is missing", citing CV and offer fragments
+- [ ] Thu 8.04 - LLM: short "why it matches / what is missing", citing CV and offer fragments; **[agent]** MCP tool `match_my_cv`
 - [ ] Fri 9.04 - start the golden dataset (30 CV-offer pairs rated by me); synthetic CVs only
 
 System design: Online Chess, Yelp.
@@ -250,10 +269,11 @@ System design: Online Chess, Yelp.
 
 System design: Tinder, Uber.
 
-### Week 16 (19-23.04) - MCP
-- [ ] Mon 19.04 - JobHunt MCP server (Spring AI MCP): tools `search_offers`, `match_my_cv`, `create_alert`
-- [ ] Tue 20.04 - tools wired to use cases; Claude Desktop talks to JobHunt
-- [ ] Wed 21.04 - MCP tool security: read-only where possible, authorization, limits, call logging
+### Week 16 (19-23.04) - MCP hardening
+The server and the tools already exist (weeks 4-14); this week makes it safe and pleasant to use.
+- [ ] Mon 19.04 - review all tools: names, descriptions, input schemas (what the model sees), read vs. write split
+- [ ] Tue 20.04 - limits (rate, payload size), idempotency of write tools, call logging / audit
+- [ ] Wed 21.04 - prompt-injection tests: offer text and CV text must not steer the tools (tests as specs)
 - [ ] Thu 22.04 - MCP in the dev process: GitHub MCP, Postgres MCP (read-only), Grafana MCP for agents
 - [ ] Fri 23.04 - buffer / retro
 
@@ -263,7 +283,7 @@ System design: Strava, Local Delivery.
 - [ ] Mon 26.04 - **[ops]** Keycloak on k3s
 - [ ] Tue 27.04 - OAuth2 / OIDC login in the monolith
 - [ ] Wed 28.04 - JWT validation in services, roles candidate / admin
-- [ ] Thu 29.04 - secure the MCP server with the same identity
+- [ ] Thu 29.04 - replace the interim static token: MCP server authorizes with the same identity (OAuth)
 - [ ] Fri 30.04 - buffer / retro
 
 **Checklist:** ☐ login via Keycloak ☐ MCP authorized
