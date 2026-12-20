@@ -1,9 +1,14 @@
 # JobHunt - roadmap
 
-10-week plan, 14.12.2026 - 19.02.2027 (goal: new job from March 2027). Rhythm Mon-Fri: 9:00-11:30 current
-contract work, then system design study, lab block 14:15-17:15 (spec -> agent PR -> review), 17:15
-daily PR review + specs for tomorrow, Friday weekly retro. Weekends off.
-Holidays without work: 24-25.12, 1.01, 6.01.
+Task-driven plan, **start Mon 4.01.2027**, 18 working weeks, first big milestone (MVP) 5.02, "portfolio v1" 2.04,
+"ready to show" 7.05. Dates are **optimistic targets, not commitments**: work is done task by task whenever there
+is time. Anything done earlier is simply ticked off; anything missed slides to the next free slot (never compress
+the plan to catch up - the order matters more than the dates). Holidays without work: 6.01, 29.03 (Easter Monday),
+3.05.
+
+How a day works: every day below is **one slot = one task / one PR** (spec -> agent PR -> review, or a hand-written
+kata). Days without a slot are buffer. There is no fixed daily rhythm; a slot can be done at any hour. After each
+slot update "Current status".
 
 Roles: **architect** (me) - ADRs, module boundaries, domain model, review, standards; hard parts by hand
 (domain model + ports, JPQL without N+1, indexes + EXPLAIN, keyset pagination, transactions / isolation /
@@ -12,8 +17,8 @@ Spock specs). **Agents** - frontend, CRUD, portal adapters, migrations, Dockerfi
 
 Rule: a mistake an agent makes twice becomes a rule in `CLAUDE.md`, an ArchUnit rule or a skill.
 
-## Scaling experiments (from week 5 on)
-JobHunt is written first (weeks 1-4: coding practice), then scaled step by step to practice system design on a
+## Scaling experiments (from week 8 on)
+JobHunt is written first (weeks 1-7: coding practice), then scaled step by step to practice system design on a
 real system. Every new building block (Redis, Kafka/Redpanda, a new service, read replicas, HPA, rate limiting)
 enters through the same loop - **no component without a measurement before and after**:
 
@@ -32,30 +37,36 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 
 ## Current status (update at the end of every session)
 
+*Last update: 20.12.2026. Plan restarted: day-by-day schedule below begins 4.01.2027.*
+
 **Done (Sprint 0, 11.12):**
 - [x] Skeleton: Spring Boot 4.2, Java 25, modular monolith (`profile`, `offers`, `alerts`), hexagonal modules
 - [x] Reference slice `profile`: register / get candidate (REST -> use case -> JPA -> Flyway), ProblemDetail errors
 - [x] Tests in Spock 2.5 (Groovy 5): domain specs, `ArchitectureSpec` (7 ArchUnit rules), `CandidateApiIT` (Testcontainers)
 - [x] `CLAUDE.md`, subagents (`backend`, `tester`, `reviewer`), issue/PR templates, CI workflow
-- [x] ADR-000 (lab), ADR-001 (modular monolith + hexagonal), ADR-002 (stack)
+- [x] ADR-000 (lab), ADR-001 (modular monolith + hexagonal), ADR-002 (stack), ADR-006 (tracker module)
 - [x] App starts locally, `POST /api/v1/candidates` returns 201
 - [x] `mvn verify` green locally: 38 specs (ArchitectureSpec, CandidateSpec, EmailSpec, CandidateApiIT on Testcontainers)
 - [x] Problem details for all API errors (#2, PR #8) - deployed as sha-6d97927, verified with Postman on the cluster
 
-**Next:**
+**Platform done (ahead of the original plan):**
 - [x] Maven Wrapper 3.10.3 generated (runs on JDK 25)
-- [ ] `./mvnw verify` green with the wrapper (JAVA_HOME must point to JDK 25 - set it permanently in Windows)
-- [x] Public repo github.com/pawlusiek/jobhunt, first commit pushed
-- [x] CI green on GitHub Actions (first run 59 s)
+- [x] Public repo github.com/pawlusiek/jobhunt, CI green on GitHub Actions (first run 59 s)
 - [x] Claude GitHub App + workflows (`@claude` in issues/PRs, automatic PR review) - PR #1 merged
-- [ ] First agent issues: (1) all API errors as ProblemDetail (malformed JSON, validation with field list, type mismatch) + IT; (2) edit profile endpoint (`PATCH /api/v1/candidates/{id}`)
 - [x] Home server prepared: Ubuntu 24.04, 8 cores / 15 GB RAM, SSH with key (`ssh jobhunt`) - see `docs/infra/home-server-setup.md`
-- [x] k3s v1.37 on the home server, `kubectl` from the laptop (context `jobhunt`)
-- [x] Helm on the laptop + test install (PostgreSQL in `sandbox`) - whole chain works
-- [x] Platform as code: public repo github.com/pawlusiek/homelab, Argo CD 3.6.6 self-managed (app of apps) - `root` + `argocd` Synced/Healthy
+- [x] k3s v1.37 on the home server, `kubectl` from the laptop (context `jobhunt`); Helm on the laptop
+- [x] Platform as code: public repo github.com/pawlusiek/homelab, Argo CD 3.6.6 self-managed (app of apps)
 - [x] `homelab`: Ingress + `*.jobhunt.home` (hosts file), monitoring (Prometheus + Grafana), CloudNativePG operator
-- [x] JobHunt deployed by Argo CD: image from CI in GHCR, Helm chart `deploy/chart`, PostgreSQL via CloudNativePG, `http://jobhunt.home` (Week 4/5 items done early)
-- [ ] Next in `homelab`: cert-manager, Sealed Secrets; automatic image tag bump
+- [x] JobHunt deployed by Argo CD: image from CI in GHCR, Helm chart `deploy/chart`, PostgreSQL via CloudNativePG, `http://jobhunt.home`
+
+**In flight (open on GitHub):**
+- PR #9 `PATCH /candidates/{id}` - kata 1 scaffolding (optimistic locking), issue #3
+- PR #10 `offers` domain model skeleton - kata 2 scaffolding, issue #4
+- Issues without a PR yet: #5 candidate skills + list (kata N+1), #6 keyset pagination (kata keyset + EXPLAIN),
+  #7 tracker v1 (ADR-006)
+
+**Next (scheduled in week 1-2 below):**
+- [ ] `./mvnw verify` green with the wrapper (JAVA_HOME must point to JDK 25 - set it permanently in Windows)
 - [ ] Follow-ups from PR #8 review: (1) `shared` ArchUnit rule lists modules by hand - derive it, and decide how
       modules may use `shared` (today the slices rule forbids module -> shared); (2) domain validation errors in
       `profile` use the generic `invalid-parameter` type - give them their own type
@@ -64,6 +75,7 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 - [ ] App: `server.shutdown: graceful` - old pods end as `Error` (exit 143) on every rollout
 - [ ] CI: bump `actions/checkout` and `actions/setup-java` to v5 (Node 20 deprecation warnings)
 - [ ] CI: `paths-ignore` for `docs/**` and `*.md` (docs-only commits build and push an image)
+- [ ] `homelab`: cert-manager, Sealed Secrets; automatic image tag bump
 - [ ] Feature workflow: first full run by hand on module `tracker`, working name `companies` (ADR-006), then skill `feature-flow` for the architect's steps - see `docs/workflow/feature-workflow.md`
 
 **Known issues:**
@@ -74,134 +86,198 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 
 ---
 
-## Week 0 - Start (Sat 12.12)
-**Server:** Ubuntu Server LTS, static IP, SSH key; k3s (single node), kubectl + Helm on laptop, kubeconfig copied;
-test: `kubectl get nodes` = Ready, `helm install postgres` (Bitnami) works. Note RAM / CPU / disk
-(decides Kafka vs Redpanda, OpenSearch).
-**Repo:** public `jobhunt`, skeleton, compose, ADR-000, CLAUDE.md. *(done 11.12)*
+## Schedule
 
-## Week 1 (14-18.12) - Agent team setup
-- [x] ArchUnit hexagon rules break the build on violation *(Sprint 0)*
-- [ ] CI: GitHub Actions build + tests on every PR
-- [ ] Claude Code GitHub Action: `@claude` in issue -> PR; first 2-3 simple issues (health, Flyway, config)
-- [x] Subagents in `.claude/agents`: backend, tester, reviewer *(Sprint 0)*
-- [ ] By hand: domain model (Candidate, Profile, JobOffer, Source, Alert) + ports
+Legend: **[hand]** = architect writes it (kata / owned area), **[agent]** = agent issue + PR + review,
+**[ops]** = platform work in `homelab` / cluster. System design study topics are optional reading per week.
 
-**Checklist:** ☐ k3s Ready ☐ CI green ☐ agent PR merged ☐ ArchUnit breaks build on violation
+### Week 1 (Mon 4.01 - Fri 8.01) - Finish the setup, katas 1 and 2
+- [ ] Mon 4.01 - `./mvnw verify` green with JDK 25 wrapper; review PR #9 and #10, list all `TODO(architect)` places
+- [ ] Tue 5.01 - **[hand]** kata 1: optimistic locking in `PATCH /candidates/{id}` (#3): version column, 409,
+      un-pend the specs, merge PR #9
+- [ ] Wed 6.01 - holiday
+- [ ] Thu 7.01 - **[hand]** kata 2: `offers` domain (#4): `JobOffer`, `Source`, invariants, domain specs,
+      merge PR #10
+- [ ] Fri 8.01 - **[agent]** housekeeping PRs: Postman `Errors` independent of order, `server.shutdown: graceful`,
+      CI v5 bump + `paths-ignore`; follow-ups from PR #8 (derived `shared` rule, own problem type); weekly retro
 
-System design topics: Core Concepts (networking, API design, data modeling, indexing, caching, sharding,
-consistency), common patterns, key technologies.
+**Checklist:** ☐ verify green with wrapper ☐ both katas merged ☐ PR #8 follow-ups closed ☐ CI quiet on docs commits
 
-## Week 2 (21-23.12) - MVP: profile + CV
-- [ ] Module `profile`: candidate registration, profile (skills, experience, expectations)
-- [ ] CV upload: MinIO (S3) on k3s / compose, presigned URL
-- [ ] Agents: frontend (Thymeleaf / htmx), CRUD, Flyway migrations, Testcontainers ITs
-- [ ] By hand: JPA mapping without N+1 (fetch join / DTO projections), data-driven specs
+System design: core concepts (networking, API design, data modeling, indexing, caching, sharding, consistency).
 
-**Checklist:** ☐ profile + CV upload works locally ☐ N+1 spec (query counter) green
+### Week 2 (11-15.01) - Profile: skills + CV
+- [ ] Mon 11.01 - **[hand]** kata 3 (#5): candidate skills model + list endpoint; JPQL without N+1 (fetch join / DTO projection)
+- [ ] Tue 12.01 - **[hand]** N+1 spec (query counter), data-driven specs for skill rules
+- [ ] Wed 13.01 - **[agent]** skills CRUD endpoints + Postman + IT; review
+- [ ] Thu 14.01 - **[ops]** MinIO (S3) in `homelab` + in compose; **[agent]** CV upload port (presigned URL)
+- [ ] Fri 15.01 - **[agent]** CV upload endpoint + IT + Postman; retro
+
+**Checklist:** ☐ skills + CV upload work locally and on the cluster ☐ N+1 spec green
 
 System design: Bitly, Rate Limiter, Distributed Cache.
 
-## Week 3 (28-31.12) - MVP: offer import + search
-- [ ] Module `offers`: port `OfferSource` + adapter for the first portal (check terms / public API first;
-      JustJoin.IT or NoFluffJobs)
-- [ ] Import scheduler (`@Scheduled`, then ShedLock)
-- [ ] Search: Postgres full-text (tsvector), filters: technology, city, salary range
-- [ ] By hand: indexes (GIN + composite) + EXPLAIN ANALYZE before/after, keyset pagination
-- [ ] Agents: portal adapter, offer list UI, adapter contract tests (WireMock)
+### Week 3 (18-22.01) - Offer import
+- [ ] Mon 18.01 - choose the first portal (check terms / public API: JustJoin.IT or NoFluffJobs); short note in `docs/`
+- [ ] Tue 19.01 - **[agent]** port `OfferSource` + adapter for the portal + WireMock contract tests
+- [ ] Wed 20.01 - **[hand]** import use case: idempotent upsert (unique constraint on source + external id)
+- [ ] Thu 21.01 - **[agent]** import scheduler (`@Scheduled`, then ShedLock); Flyway migration for offers
+- [ ] Fri 22.01 - **[agent]** offers list endpoint + Postman; review; retro
 
-**Checklist:** ☐ offers from the portal in DB ☐ search < 50 ms (EXPLAIN in docs/) ☐ keyset pagination
+**Checklist:** ☐ offers from the portal land in the DB on schedule ☐ re-running the import creates no duplicates
 
 System design: Dropbox, Job Scheduler, Web Crawler, Notification System.
 
-## Week 4 (4-8.01) - MVP: alerts + Helm + deploy on k3s
-- [ ] Module `alerts`: saved searches -> email about new offers (Mailpit on k3s as SMTP)
-- [ ] Helm chart of the app (Deployment, Service, Ingress, ConfigMap, Secret, probes, resources)
-- [ ] Postgres on k3s (Bitnami chart or CloudNativePG), backup to MinIO
-- [ ] Manual `helm install` -> app at `jobhunt.home` (local DNS / hosts)
-- [ ] Agents: Helm chart, Dockerfile (layers, non-root), run README
+### Week 4 (25-29.01) - Search
+- [ ] Mon 25.01 - **[hand]** search design: `tsvector` column + migration, filters (technology, city, salary range)
+- [ ] Tue 26.01 - **[hand]** search query + GIN and composite indexes
+- [ ] Wed 27.01 - **[hand]** EXPLAIN ANALYZE before/after in `docs/perf/` (target: search < 50 ms)
+- [ ] Thu 28.01 - **[hand]** keyset pagination (#6) for offers (and candidates)
+- [ ] Fri 29.01 - **[agent]** minimal offers list UI (Thymeleaf / htmx); retro
+
+**Checklist:** ☐ search with filters ☐ EXPLAIN notes in `docs/perf/` ☐ keyset pagination
 
 System design: Price Tracking, News Aggregator, FB Post Search, Ticketmaster.
 
-### 🏁 Milestone: MVP on k3s (Fri 8.01)
-☐ profile + CV upload ☐ import from 1 portal on schedule ☐ search with filters + keyset pagination
-☐ email alerts ☐ `helm install` -> works at jobhunt.home ☐ CI green, ArchUnit guards the hexagon
-☐ ADR-000..002+ in docs/adr ☐ I use the app for my own job search
-Missing something? Move to week 5 at the cost of the second portal, not CI / Argo CD.
+### Week 5 (1-5.02) - Alerts
+- [ ] Mon 1.02 - **[hand]** `alerts` domain: saved search + ports
+- [ ] Tue 2.02 - **[agent]** alerts persistence + REST + Postman
+- [ ] Wed 3.02 - **[ops]** Mailpit in `homelab`; **[agent]** email sender adapter
+- [ ] Thu 4.02 - **[agent]** alert job: new offers matching a saved search -> email
+- [ ] Fri 5.02 - MVP check (milestone below) + retro
 
-## Week 5 (11-15.01) - Pipelines + GitOps + second portal
-- [ ] CI: build, tests (Testcontainers), dependency scan, image -> GHCR (tag = SHA)
-- [ ] Argo CD on k3s: `deploy/` (Helm values), auto-sync -> merge = deploy; no ports open to the internet
-      (Argo pulls from GitHub)
-- [ ] Sealed Secrets - encrypted secrets in the repo
-- [ ] Optional: self-hosted runner on the server for E2E on the cluster
-- [ ] Second portal + offer deduplication (hash: company + title + city)
-- [ ] By hand: idempotent import (unique constraint + upsert), optimistic locking
-- [ ] AI review of PRs in Actions as a required check
-- [ ] Measurement baseline: kube-prometheus-stack (Prometheus + Grafana) via `homelab`, app metrics via Actuator /
-      Micrometer, first k6 scenario (search), resource limits on app + DB -> **baseline numbers in `docs/perf/`**
+### 🏁 Milestone: MVP on k3s (Fri 5.02)
+☐ profile + CV upload ☐ import from 1 portal on schedule ☐ search with filters + keyset pagination
+☐ email alerts ☐ app deployed by Argo CD at jobhunt.home ☐ CI green, ArchUnit guards the hexagon
+☐ ADRs in docs/adr ☐ I use the app for my own job search
+Missing something? Move it on, at the cost of the second portal, not CI / Argo CD.
+
+System design: Online Auction, Flash Sale, Payment System, Metrics Monitoring.
+
+### Week 6 (8-12.02) - Tracker v1 + first full feature workflow
+Module `tracker` (ADR-006), run by hand once, then turned into the skill `feature-flow`
+(see `docs/workflow/feature-workflow.md`).
+- [ ] Mon 8.02 - **[hand]** `tracker` domain per ADR-006 (#7), ports
+- [ ] Tue 9.02 - **[agent]** persistence adapter + migration
+- [ ] Wed 10.02 - **[agent]** REST + Postman
+- [ ] Thu 11.02 - review, missing specs (**tester** agent), fix findings
+- [ ] Fri 12.02 - write the `feature-flow` skill from what hurt; retro
+
+**Checklist:** ☐ tracker v1 merged ☐ skill `feature-flow` exists
+
+### Week 7 (15-19.02) - Platform leftovers + second portal
+- [ ] Mon 15.02 - **[ops]** cert-manager (TLS)
+- [ ] Tue 16.02 - **[ops]** Sealed Secrets - encrypted secrets in the repo
+- [ ] Wed 17.02 - **[ops]** automatic image tag bump (merge -> new version on k3s with no manual steps)
+- [ ] Thu 18.02 - **[agent]** second portal adapter + contract tests
+- [ ] Fri 19.02 - **[hand]** offer deduplication (hash: company + title + city), optimistic locking on offers; retro
 
 **Checklist:** ☐ merge -> new version on k3s with no manual steps ☐ 2 portals, 0 duplicates
 
-System design: Online Auction, Flash Sale, Payment System, Metrics Monitoring (+ mock interview).
+### Week 8 (22-26.02) - Measurement baseline
+- [ ] Mon 22.02 - app metrics: Actuator + Micrometer, JobHunt Grafana dashboard (first version)
+- [ ] Tue 23.02 - first k6 scenario in `load-tests/` (search, 200 virtual users)
+- [ ] Wed 24.02 - resource limits on app + DB (see "Scaling experiments")
+- [ ] Thu 25.02 - run, find the bottleneck, name it with numbers
+- [ ] Fri 26.02 - **baseline numbers in `docs/perf/`**; CI: dependency scan, AI review of PRs as a required check; retro
 
-## Week 6 (18-22.01) - First service: importer + Kafka
-- [ ] ADR-003: extract the importer (strangler) - why this module, boundaries, ACL, own database
-- [ ] Kafka on k3s (Strimzi operator, 1 broker; with < 16 GB RAM -> Redpanda)
-- [ ] Importer publishes `OfferImported`; monolith consumes
-- [ ] By hand: transactional outbox, idempotent consumer (at-least-once), retry + DLQ,
-      ordering per key (partition = source)
-- [ ] By hand: parallel portal import - CompletableFuture / virtual threads
-- [ ] Agents: new service from template, Helm chart, event contract tests
+System design: mock interview + review of weeks 1-7.
+
+### Week 9 (1-5.03) - First service: importer + Kafka (part 1)
+- [ ] Mon 1.03 - **[hand]** ADR-003: extract the importer (strangler) - why this module, boundaries, ACL, own database
+- [ ] Tue 2.03 - **[ops]** Kafka on k3s (Strimzi, 1 broker; with < 16 GB RAM -> Redpanda; decide from the baseline numbers)
+- [ ] Wed 3.03 - **[agent]** new service from template + Helm chart + Argo CD app
+- [ ] Thu 4.03 - **[hand]** transactional outbox in the importer
+- [ ] Fri 5.03 - importer publishes `OfferImported`; monolith consumes; **[agent]** event contract tests
+
+System design: Ad Click Aggregator, YouTube Top K.
+
+### Week 10 (8-12.03) - First service: importer + Kafka (part 2)
+- [ ] Mon 8.03 - **[hand]** idempotent consumer (at-least-once)
+- [ ] Tue 9.03 - **[hand]** retry + DLQ
+- [ ] Wed 10.03 - **[hand]** ordering per key (partition = source)
+- [ ] Thu 11.03 - **[hand]** parallel portal import - CompletableFuture / virtual threads
+- [ ] Fri 12.03 - importer as a separate Deployment via Argo CD; retro
 
 **Checklist:** ☐ importer as a separate Deployment ☐ outbox works ☐ poison message lands in DLQ
 
-System design: Ad Click Aggregator, YouTube Top K, FB News Feed, WhatsApp.
+System design: FB News Feed, WhatsApp.
 
-## Week 7 (25-29.01) - Cache + notifications + observability -> portfolio v1
-- [ ] Redis: search result cache + rate limiter for portal requests - ADR with k6 numbers before/after
-- [ ] Horizontal scaling: app `replicas` + HPA on CPU; measure where the next bottleneck moves (usually the DB)
-- [ ] Service `notifications` (consumes events, sends alerts)
-- [ ] Resilience4j on portal adapters: timeout, retry with backoff, circuit breaker
-- [ ] Observability: Loki (logs), OpenTelemetry (tracing through Kafka), JobHunt Grafana dashboard (metrics from week 5)
-- [ ] Portfolio: README (problem, architecture, how to run), C4 (context + containers), ADR list,
-      section "how I work with a team of agents"
+### Week 11 (15-19.03) - Cache + horizontal scaling
+- [ ] Mon 15.03 - **[agent]** Redis on k3s + search result cache
+- [ ] Tue 16.03 - k6 before/after for the cache, ADR with a *Measurements* section
+- [ ] Wed 17.03 - **[agent]** rate limiter for portal requests (Redis)
+- [ ] Thu 18.03 - app `replicas` + HPA on CPU
+- [ ] Fri 19.03 - measure where the next bottleneck moves (usually the DB); ADR; retro
 
-System design: Instagram, FB Live Comments, Robinhood, Google Docs.
+System design: Instagram, FB Live Comments.
 
-### 🏁 Milestone: Portfolio v1 (Fri 29.01)
+### Week 12 (22-26.03) - Notifications + resilience + observability
+- [ ] Mon 22.03 - **[agent]** service `notifications` (consumes events, sends alerts)
+- [ ] Tue 23.03 - **[agent]** Resilience4j on portal adapters: timeout, retry with backoff, circuit breaker
+- [ ] Wed 24.03 - **[ops]** Loki (logs)
+- [ ] Thu 25.03 - OpenTelemetry tracing through Kafka
+- [ ] Fri 26.03 - JobHunt Grafana dashboard v2 (metrics + logs + traces); retro
+
+System design: Robinhood, Google Docs.
+
+### Week 13 (Tue 30.03 - Fri 2.04; Mon 29.03 holiday) - Portfolio v1
+- [ ] Tue 30.03 - README (problem, architecture, how to run)
+- [ ] Wed 31.03 - C4 (context + containers)
+- [ ] Thu 1.04 - ADR list, section "how I work with a team of agents" (CLAUDE.md, ArchUnit, AI review, PR stats)
+- [ ] Fri 2.04 - 3-minute project story (STAR); milestone check
+
+### 🏁 Milestone: Portfolio v1 (Fri 2.04)
 ☐ monolith + 2 services (importer, notifications) on k3s via Argo CD ☐ Kafka + outbox + DLQ, Redis, Resilience4j
-☐ Grafana dashboard + trace through Kafka ☐ README + C4 + ADRs ☐ agent process described
-(CLAUDE.md, ArchUnit, AI review, PR stats) ☐ 3-minute project story (STAR)
+☐ Grafana dashboard + trace through Kafka ☐ README + C4 + ADRs ☐ agent process described ☐ project story
 
-## Week 8 (1-5.02) - AI in the product: CV <-> offer matching
-- [ ] Service `matching`: embeddings of CVs and offers (pgvector), offer ranking for a candidate
-- [ ] LLM: short "why it matches / what is missing", citing CV and offer fragments
-- [ ] Evaluation: golden dataset (30 CV-offer pairs rated by me), metric (e.g. precision@5), regression test in CI
-- [ ] By hand: ADR-004 (model, cost, latency, privacy of CV data)
+### Week 14 (5-9.04) - AI: CV <-> offer matching (part 1)
+- [ ] Mon 5.04 - **[agent]** service `matching` skeleton, pgvector
+- [ ] Tue 6.04 - embeddings of CVs and offers
+- [ ] Wed 7.04 - offer ranking for a candidate
+- [ ] Thu 8.04 - LLM: short "why it matches / what is missing", citing CV and offer fragments
+- [ ] Fri 9.04 - start the golden dataset (30 CV-offer pairs rated by me); synthetic CVs only
+
+System design: Online Chess, Yelp.
+
+### Week 15 (12-16.04) - AI: evaluation + ADR-004
+- [ ] Mon 12.04 - finish the golden dataset
+- [ ] Tue 13.04 - metric (e.g. precision@5) + eval runner
+- [ ] Wed 14.04 - regression test in CI
+- [ ] Thu 15.04 - **[hand]** ADR-004 (model, cost, latency, privacy of CV data)
+- [ ] Fri 16.04 - buffer / retro
 
 **Checklist:** ☐ ranking works ☐ eval in CI ☐ ADR-004
 
-System design: Online Chess, Yelp, Tinder, Uber.
+System design: Tinder, Uber.
 
-## Week 9 (8-12.02) - MCP + Keycloak
-- [ ] JobHunt MCP server (Spring AI MCP): tools `search_offers`, `match_my_cv`, `create_alert`
-- [ ] MCP tool security: read-only where possible, authorization, limits, call logging
-- [ ] MCP in the dev process: GitHub MCP, Postgres MCP (read-only), Grafana MCP for agents
-- [ ] Keycloak: OAuth2 / OIDC, JWT in services, roles candidate / admin
+### Week 16 (19-23.04) - MCP
+- [ ] Mon 19.04 - JobHunt MCP server (Spring AI MCP): tools `search_offers`, `match_my_cv`, `create_alert`
+- [ ] Tue 20.04 - tools wired to use cases; Claude Desktop talks to JobHunt
+- [ ] Wed 21.04 - MCP tool security: read-only where possible, authorization, limits, call logging
+- [ ] Thu 22.04 - MCP in the dev process: GitHub MCP, Postgres MCP (read-only), Grafana MCP for agents
+- [ ] Fri 23.04 - buffer / retro
 
-**Checklist:** ☐ Claude Desktop talks to JobHunt via MCP ☐ login via Keycloak
+System design: Strava, Local Delivery.
 
-System design: Strava, Local Delivery, LeetCode, ChatGPT.
+### Week 17 (26-30.04) - Keycloak
+- [ ] Mon 26.04 - **[ops]** Keycloak on k3s
+- [ ] Tue 27.04 - OAuth2 / OIDC login in the monolith
+- [ ] Wed 28.04 - JWT validation in services, roles candidate / admin
+- [ ] Thu 29.04 - secure the MCP server with the same identity
+- [ ] Fri 30.04 - buffer / retro
 
-## Week 10 (15-19.02) - Wrap-up: case study + buffer
-- [ ] Buffer for leftovers from weeks 5-9
-- [ ] Case study (`docs/case-study.md`): problem -> decisions (ADRs) -> trade-offs -> what I would change
+**Checklist:** ☐ login via Keycloak ☐ MCP authorized
+
+System design: LeetCode, ChatGPT.
+
+### Week 18 (Tue 4.05 - Fri 7.05; Mon 3.05 holiday) - Wrap-up
+- [ ] Tue 4.05 - case study (`docs/case-study.md`): problem -> decisions (ADRs) -> trade-offs -> what I would change
       at 10x traffic (sharding, OpenSearch, multi-node)
-- [ ] Demo: 5-minute recording (app + Argo CD + Grafana + MCP)
-- [ ] Retro of the whole plan: agent team stats (PRs, % rejected, issue-to-merge time)
+- [ ] Wed 5.05 - demo: 5-minute recording (app + Argo CD + Grafana + MCP)
+- [ ] Thu 6.05 - retro of the whole plan: agent team stats (PRs, % rejected, issue-to-merge time)
+- [ ] Fri 7.05 - leftovers and cleanup
 
-### 🏁 Milestone: JobHunt ready to show (Fri 19.02)
+### 🏁 Milestone: JobHunt ready to show (Fri 7.05)
 ☐ monolith + importer, notifications, matching services on k3s (Argo CD) ☐ AI matching with eval in CI,
 MCP server, Keycloak ☐ case study + demo video + C4 + ADRs
 
@@ -209,7 +285,7 @@ MCP server, Keycloak ☐ case study + demo video + C4 + ADRs
 
 ## After the plan: playground backlog
 
-After 19.02 JobHunt stays as a playground for deeper Kubernetes and agentic AI work. No dates; pick what is
+After 7.05 JobHunt stays as a playground for deeper Kubernetes and agentic AI work. No dates; pick what is
 useful at the moment. Each item ends with an ADR or a short note in `docs/` - the point is learning, not features.
 
 ### Product leftovers
