@@ -52,7 +52,7 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 
 ## Current status (update at the end of every session)
 
-*Last update: 21.12.2026. Plan re-baselined: no calendar dates, estimates only (~87 working days in 18 blocks). Current block: **1**.*
+*Last update: 22.12.2026. Plan re-baselined: no calendar dates, estimates only (~87 working days in 18 blocks). Current block: **1**.*
 
 **Done (Sprint 0, 11.12):**
 - [x] Skeleton: Spring Boot 4.2, Java 25, modular monolith (`profile`, `offers`, `alerts`), hexagonal modules
@@ -81,7 +81,7 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
   #7 tracker v1 (ADR-006)
 
 **Next (planned in blocks 1-2 below):**
-- [ ] `./mvnw verify` green with the wrapper (JAVA_HOME must point to JDK 25 - set it permanently in Windows)
+- [x] `./mvnw verify` green with the wrapper on JDK 25 (22.12.2026; needs Docker running for the Testcontainers ITs)
 - [ ] Follow-ups from PR #8 review: (1) `shared` ArchUnit rule lists modules by hand - derive it, and decide how
       modules may use `shared` (today the slices rule forbids module -> shared); (2) domain validation errors in
       `profile` use the generic `invalid-parameter` type - give them their own type
@@ -95,7 +95,7 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 
 **Known issues:**
 - Spock/Groovy + ArchUnit: build `DescribedPredicate` explicitly (Groovy picks `java.util.function.Predicate.and` and ArchUnit rejects it).
-- Local `.m2` cache on Windows has a corrupted entry -> build with `-Dmaven.repo.local=C:\m2-test`; run `chkdsk`.
+- `./mvnw verify` needs Docker running (Testcontainers ITs); without it the build fails in surefire/failsafe with confusing errors such as "TestEngine with ID 'spock' failed to discover tests". The `.m2` corruption suspected earlier was not confirmed: `verify` is green on the normal cache.
 - PowerShell: quote `-D` params with dots (`"-Dmaven=3.10.3"`), otherwise PowerShell splits them.
 - PowerShell 7 + `curl.exe`: use single quotes for JSON (`-d '{"a":1}'`), or `Invoke-WebRequest`.
 
@@ -133,7 +133,7 @@ Legend: `N d` = estimate in working days (one day = one slot = one task / PR). *
 Sequence of the blocks is fixed; the pace is not.
 
 ### Block 1 - Finish the setup, katas 1 and 2 (~4 d)
-- [ ] `1 d` `./mvnw verify` green with JDK 25 wrapper; review PR #9 and #10, list all `TODO(architect)` places
+- [ ] `1 d` review PR #9 and #10, list all `TODO(architect)` places (`./mvnw verify` already green)
 - [ ] `1 d` **[hand]** kata 1: optimistic locking in `PATCH /candidates/{id}` (#3): version column, 409,
       un-pend the specs, merge PR #9
 - [ ] `1 d` **[hand]** kata 2: `offers` domain (#4): `JobOffer`, `Source`, invariants, domain specs,
