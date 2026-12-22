@@ -52,7 +52,7 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 
 ## Current status (update at the end of every session)
 
-*Last update: 22.12.2026. Plan re-baselined: no calendar dates, estimates only (~87 working days in 18 blocks). Current block: **1**.*
+*Last update: 22.12.2026 (evening). Plan re-baselined: no calendar dates, estimates only (~88 working days in 18 blocks). Current block: **1**.*
 
 **Done (Sprint 0, 11.12):**
 - [x] Skeleton: Spring Boot 4.2, Java 25, modular monolith (`profile`, `offers`, `alerts`), hexagonal modules
@@ -75,8 +75,10 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 - [x] JobHunt deployed by Argo CD: image from CI in GHCR, Helm chart `deploy/chart`, PostgreSQL via CloudNativePG, `http://jobhunt.home`
 
 **In flight (open on GitHub):**
-- PR #9 `PATCH /candidates/{id}` - kata 1 scaffolding (optimistic locking), issue #3
-- PR #10 `offers` domain model skeleton - kata 2 scaffolding, issue #4
+- Katas 1 and 2 are written by hand from scratch, A to Z (decision 22.12.2026). Agent scaffolding PRs #9 and #10 were
+  closed without merging (their branches `claude/issue-3-*` / `claude/issue-4-*` remain for reference).
+- Kata 2 (`offers` domain, issue #4): branch `feat/4-offers-domain` created from main, work in progress by the architect
+- Kata 1 (`PATCH` + optimistic locking, issue #3): not started, branch to be created from main
 - Issues without a PR yet: #5 candidate skills + list (kata N+1), #6 keyset pagination (kata keyset + EXPLAIN),
   #7 tracker v1 (ADR-006)
 
@@ -110,7 +112,7 @@ Legend: `N d` = estimate in working days (one day = one slot = one task / PR). *
 
 | Block | Topic | Days |
 |---|---|---|
-| 1 | Finish the setup, katas 1 and 2 | 4 |
+| 1 | Finish the setup, katas 1 and 2 | 5 |
 | 2 | Profile: skills + CV | 5 |
 | 3 | Offer import | 5 |
 | 4 | Search | 5 |
@@ -128,16 +130,15 @@ Legend: `N d` = estimate in working days (one day = one slot = one task / PR). *
 | 16 | MCP hardening | 5 |
 | 17 | Keycloak | 5 |
 | 18 | Wrap-up | 4 |
-| | **Total** | **87** |
+| | **Total** | **88** |
 
 Sequence of the blocks is fixed; the pace is not.
 
-### Block 1 - Finish the setup, katas 1 and 2 (~4 d)
-- [ ] `1 d` review PR #9 and #10, list all `TODO(architect)` places (`./mvnw verify` already green)
-- [ ] `1 d` **[hand]** kata 1: optimistic locking in `PATCH /candidates/{id}` (#3): version column, 409,
-      un-pend the specs, merge PR #9
-- [ ] `1 d` **[hand]** kata 2: `offers` domain (#4): `JobOffer`, `Source`, invariants, domain specs,
-      merge PR #10
+### Block 1 - Finish the setup, katas 1 and 2 (~5 d)
+- [ ] `2 d` **[hand]** kata 1, from scratch: `PATCH /candidates/{id}` end to end (#3) + optimistic locking
+      (version, `If-Match` / `ETag`, 409), own Spock specs, Postman; branch `feat/3-candidate-optimistic-locking`
+- [ ] `2 d` **[hand]** kata 2, from scratch: `offers` domain (#4): `JobOffer`, `SourceId`, `Skill`, `SalaryRange`,
+      invariants, own domain specs, then the schema `V2__create_offer.sql`; branch `feat/4-offers-domain`
 - [ ] `1 d` **[agent]** housekeeping PRs: Postman `Errors` independent of order, `server.shutdown: graceful`,
       CI v5 bump + `paths-ignore`; follow-ups from PR #8 (derived `shared` rule, own problem type); retro
 
