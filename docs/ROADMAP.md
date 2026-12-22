@@ -11,26 +11,31 @@ every session - it is the source of truth for that answer.
 Roles: **architect** (me) - ADRs, module boundaries, domain model, review, standards; hard parts by hand
 (domain model + ports, JPQL without N+1, indexes + EXPLAIN, keyset pagination, transactions / isolation /
 optimistic locking, idempotency keys, Kafka consumers: at-least-once + DLQ, CompletableFuture / virtual threads,
-Spock specs). **Agents** - CRUD, MCP tools, portal adapters, migrations, Dockerfile, Helm, CI, tests, docs.
+Spock specs). **Agents** - frontend (whole), CRUD, MCP tools, portal adapters, migrations, Dockerfile, Helm, CI, tests, docs.
 
 Rule: a mistake an agent makes twice becomes a rule in `CLAUDE.md`, an ArchUnit rule or a skill.
 
-## Decision (20.12.2026): MCP server instead of a frontend
-JobHunt has **no web UI**. The interface is an **MCP server** that exposes the use cases as tools (search offers,
-manage profile, create alerts, tracker entries, later CV matching); I use the app through my own Claude.
-Consequences:
-- MCP is the primary inbound adapter, so it arrives early (block 4) and **grows with every feature**: a feature is done
-  when it has its REST endpoint (+ Postman) **and** its MCP tool. Tools that create or change data are in scope
-  from the start, not only read-only ones.
-- Hexagonal fit: the MCP server is just another inbound adapter calling `port/in` (like `adapter/in/web`). Where it
-  lives (per module `adapter/in/mcp` vs. one module) and the `ArchitectureSpec` rule for it is an architect decision
-  and goes into an ADR (block 4) - agents do not change `ArchitectureSpec`.
-- Open questions for that ADR: transport (streamable HTTP vs. stdio bridge), how Claude reaches `jobhunt.home` (no
-  ports are open to the internet - LAN bridge vs. Cloudflare Tunnel from the backlog), and a static token as interim
-  auth until Keycloak (block 17), because tools that write must not be open on the LAN.
-- `CLAUDE.md` still says "there is no frontend yet; the Postman collection is how the API is tried by hand" - to be
-  updated by the architect after the ADR (proposal, not done by an agent).
-- Blocks 16-17 change from "build MCP" to "harden MCP": authorization, limits, call logging, prompt-injection tests.
+## Decision (20.12.2026, revised 22.12.2026): agent-built frontend + MCP server as an addition
+JobHunt has two ways in: a **web frontend** (required) and an **MCP server** (addition) so I can also use the app
+from my own Claude. Consequences:
+- **Frontend is built entirely by agents.** I am a backend engineer and only review the API contract it relies on.
+  It is deliberately ultra simple: lists, forms, filters, no design work. The framework is chosen in an ADR
+  (block 4). Candidates: server-side Thymeleaf + htmx inside the monolith (as in ADR-002: one deployable, no Node
+  build, no CORS, no second image) or a separate SPA (Angular or another framework: own image, CORS, own pipeline).
+  Default candidate: Thymeleaf + htmx, unless there is a reason for an SPA.
+- A feature is done when it has its REST endpoint (+ Postman) **and** a minimal UI page (agent task). An MCP tool
+  for it is a nice-to-have of the same feature, also an agent task.
+- MCP is just another inbound adapter calling `port/in` (like `adapter/in/web`). Where it lives (per module
+  `adapter/in/mcp` vs. one module) and the `ArchitectureSpec` rule for it is an architect decision and goes into
+  an ADR (block 4) - agents do not change `ArchitectureSpec`.
+- Open questions for the interface ADR: frontend framework (above); MCP transport (streamable HTTP vs. stdio
+  bridge); how Claude reaches `jobhunt.home` (no ports are open to the internet - LAN bridge vs. Cloudflare Tunnel
+  from the backlog); a static token as interim auth until Keycloak (block 17), because tools that write must not be
+  open on the LAN.
+- `CLAUDE.md` still says "there is no frontend yet; the Postman collection is how the API is tried by hand" - true
+  until the first UI page lands; to be updated by the architect after the ADR (proposal, not done by an agent).
+- Blocks 16-17 harden what exists: MCP authorization, limits, call logging, prompt-injection tests; Keycloak login
+  covers the frontend too.
 
 ## Scaling experiments (from block 8 on)
 JobHunt is written first (blocks 1-7: coding practice), then scaled step by step to practice system design on a
@@ -52,7 +57,7 @@ Limits are part of the experiment and documented in the ADR (what was limited, t
 
 ## Current status (update at the end of every session)
 
-*Last update: 22.12.2026 (evening). Plan re-baselined: no calendar dates, estimates only (~88 working days in 18 blocks). Current block: **1**.*
+*Last update: 22.12.2026 (evening). Plan re-baselined: no calendar dates, estimates only (~92 working days in 18 blocks). Current block: **1**.*
 
 **Done (Sprint 0, 11.12):**
 - [x] Skeleton: Spring Boot 4.2, Java 25, modular monolith (`profile`, `offers`, `alerts`), hexagonal modules
@@ -115,9 +120,9 @@ Legend: `N d` = estimate in working days (one day = one slot = one task / PR). *
 | 1 | Finish the setup, katas 1 and 2 | 5 |
 | 2 | Profile: skills + CV | 5 |
 | 3 | Offer import | 5 |
-| 4 | Search | 5 |
-| 5 | Alerts | 5 |
-| 6 | Tracker v1 + first full feature workflow | 5 |
+| 4 | Search | 7 |
+| 5 | Alerts | 6 |
+| 6 | Tracker v1 + first full feature workflow | 6 |
 | 7 | Platform leftovers + second portal | 5 |
 | 8 | Measurement baseline | 5 |
 | 9 | First service: importer + Kafka (part 1) | 5 |
@@ -130,7 +135,7 @@ Legend: `N d` = estimate in working days (one day = one slot = one task / PR). *
 | 16 | MCP hardening | 5 |
 | 17 | Keycloak | 5 |
 | 18 | Wrap-up | 4 |
-| | **Total** | **88** |
+| | **Total** | **92** |
 
 Sequence of the blocks is fixed; the pace is not.
 
@@ -168,39 +173,42 @@ System design: Bitly, Rate Limiter, Distributed Cache.
 
 System design: Dropbox, Job Scheduler, Web Crawler, Notification System.
 
-### Block 4 - Search (~5 d)
+### Block 4 - Search (~7 d)
 - [ ] `1 d` **[hand]** search design: `tsvector` column + migration, filters (technology, city, salary range)
 - [ ] `1 d` **[hand]** search query + GIN and composite indexes
 - [ ] `1 d` **[hand]** EXPLAIN ANALYZE before/after in `docs/perf/` (target: search < 50 ms)
 - [ ] `1 d` **[hand]** keyset pagination (#6) for offers (and candidates)
-- [ ] `1 d` **[hand]** ADR: MCP instead of frontend (placement, transport, auth, see Decision above);
-      **[agent]** MCP server skeleton (Spring AI MCP) with the first read tool `search_offers`; connect it to my Claude; retro
+- [ ] `1 d` **[hand]** ADR: interfaces (frontend framework; MCP placement, transport, auth - see Decision above)
+- [ ] `1 d` **[agent]** frontend skeleton + offers page (list, search filters, next page)
+- [ ] `1 d` **[agent]** MCP server skeleton (Spring AI MCP) with the first read tool `search_offers`; connect it to my Claude; retro
 
 **Checklist:** ☐ search with filters ☐ EXPLAIN notes in `docs/perf/` ☐ keyset pagination ☐ Claude calls `search_offers`
 
 System design: Price Tracking, News Aggregator, FB Post Search, Ticketmaster.
 
-### Block 5 - Alerts (~5 d)
+### Block 5 - Alerts (~6 d)
 - [ ] `1 d` **[hand]** `alerts` domain: saved search + ports
 - [ ] `1 d` **[agent]** alerts persistence + REST + Postman + MCP tools `create_alert`, `list_alerts`
 - [ ] `1 d` **[ops]** Mailpit in `homelab`; **[agent]** email sender adapter
 - [ ] `1 d` **[agent]** alert job: new offers matching a saved search -> email
-- [ ] `1 d` **[agent]** MCP tools for profile (`get_profile`, `update_profile`, skills); MVP check (milestone below) + retro
+- [ ] `1 d` **[agent]** frontend pages for profile and alerts; MCP tools for profile (`get_profile`, `update_profile`, skills)
+- [ ] `1 d` MVP check (milestone below) + retro
 
 ### 🏁 Milestone: MVP on k3s
 ☐ profile + CV upload ☐ import from 1 portal on schedule ☐ search with filters + keyset pagination
 ☐ email alerts ☐ app deployed by Argo CD at jobhunt.home ☐ CI green, ArchUnit guards the hexagon
-☐ ADRs in docs/adr ☐ MCP tools for offers, profile and alerts work from my Claude ☐ I use the app for my own job search through Claude
+☐ ADRs in docs/adr ☐ minimal frontend pages for offers, profile and alerts ☐ MCP tools for them work from my Claude ☐ I use the app for my own job search
 Missing something? Move it on, at the cost of the second portal, not CI / Argo CD.
 
 System design: Online Auction, Flash Sale, Payment System, Metrics Monitoring.
 
-### Block 6 - Tracker v1 + first full feature workflow (~5 d)
+### Block 6 - Tracker v1 + first full feature workflow (~6 d)
 Module `tracker` (ADR-006), run by hand once, then turned into the skill `feature-flow`
 (see `docs/workflow/feature-workflow.md`).
 - [ ] `1 d` **[hand]** `tracker` domain per ADR-006 (#7), ports
 - [ ] `1 d` **[agent]** persistence adapter + migration
 - [ ] `1 d` **[agent]** REST + Postman + MCP tools (`add_application`, `update_application_status`, `list_applications`)
+- [ ] `1 d` **[agent]** frontend pages for the tracker (company view, timeline, "whose turn" lists)
 - [ ] `1 d` review, missing specs (**tester** agent), fix findings
 - [ ] `1 d` write the `feature-flow` skill from what hurt; retro
 
@@ -271,7 +279,7 @@ System design: Robinhood, Google Docs.
 ### 🏁 Milestone: Portfolio v1
 ☐ monolith + 2 services (importer, notifications) on k3s via Argo CD ☐ Kafka + outbox + DLQ, Redis, Resilience4j
 ☐ Grafana dashboard + trace through Kafka ☐ README + C4 + ADRs ☐ agent process described ☐ project story
-☐ everything above usable from Claude through MCP (no frontend by design)
+☐ everything above usable from the agent-built frontend and from Claude through MCP
 
 ### Block 14 - AI: CV <-> offer matching (part 1) (~5 d)
 - [ ] `1 d` **[agent]** service `matching` skeleton, pgvector
@@ -305,7 +313,7 @@ System design: Strava, Local Delivery.
 
 ### Block 17 - Keycloak (~5 d)
 - [ ] `1 d` **[ops]** Keycloak on k3s
-- [ ] `1 d` OAuth2 / OIDC login in the monolith
+- [ ] `1 d` OAuth2 / OIDC login in the monolith (backend + frontend)
 - [ ] `1 d` JWT validation in services, roles candidate / admin
 - [ ] `1 d` replace the interim static token: MCP server authorizes with the same identity (OAuth)
 - [ ] `1 d` buffer / retro
