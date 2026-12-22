@@ -54,7 +54,13 @@ Java 25, Spring Boot 4.2, Maven, PostgreSQL 17, Flyway. Tests: Spock 2.5 (Groovy
 - Run before pushing: `./mvnw verify` (unit + integration + architecture specs).
 
 ## Workflow
-- One issue = one PR, small and focused. Branch: `feat/<issue-number>-short-name` or `fix/...`.
+- One issue = one PR, small and focused.
+- Branch name: `<type>/<issue-number>-<short-description>`, where `<type>` is one of `feat`, `fix`, `docs`, `chore`,
+  `test`, `refactor` (same list as conventional commits) and the description is lowercase kebab-case, at most
+  5 words, e.g. `feat/4-offers-domain`, `fix/12-graceful-shutdown`. No dates or timestamps, no `claude/` prefix,
+  no personal names. If the environment assigns a branch explicitly (a session branch, an existing PR branch),
+  use that one and do not create others. The GitHub Action names its branches from the same template
+  (`.github/workflows/claude.yml`).
 - New or changed endpoint -> update `postman/jobhunt.postman_collection.json` in the same PR (request + tests,
   happy path and main error cases). There is no frontend yet; the collection is how the API is tried by hand.
 - Conventional commits: `feat(profile): ...`, `fix(offers): ...`, `test: ...`, `docs: ...`, `chore: ...`.
