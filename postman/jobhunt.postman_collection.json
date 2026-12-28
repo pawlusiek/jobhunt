@@ -134,10 +134,10 @@
                     "candidates"
                   ]
                 },
-                "description": "Same email as *Register candidate* (run that first).",
+                "description": "Self-contained: the pre-request script registers its own candidate (unique e-mail per run, stored in `dupEmail`), then this request tries to register the same e-mail again.",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"fullName\": \"Jan Kowalski\"\n}",
+                  "raw": "{\n  \"email\": \"{{dupEmail}}\",\n  \"fullName\": \"Jan Kowalski\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -147,12 +147,31 @@
               },
               "event": [
                 {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "const email = `dup+${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;",
+                      "pm.collectionVariables.set(\"dupEmail\", email);",
+                      "pm.sendRequest({",
+                      "  url: pm.variables.replaceIn(\"{{baseUrl}}\") + \"/api/v1/candidates\",",
+                      "  method: \"POST\",",
+                      "  header: { \"Content-Type\": \"application/json\" },",
+                      "  body: { mode: \"raw\", raw: JSON.stringify({ email: email, fullName: \"Jan Kowalski\" }) }",
+                      "}, (err, res) => {",
+                      "  if (err || res.code !== 201) { throw new Error(\"Could not create the candidate for the duplicate test: \" + (err || res.code)); }",
+                      "});"
+                    ]
+                  }
+                },
+                {
                   "listen": "test",
                   "script": {
                     "type": "text/javascript",
                     "exec": [
                       "pm.test(\"409 Conflict\", () => pm.response.to.have.status(409));",
-                      "pm.test(\"ProblemDetail body\", () => pm.expect(pm.response.json()).to.have.property(\"detail\"));"
+                      "pm.test(\"Content-Type is application/problem+json\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                      "pm.test(\"problem type is candidate-already-exists\", () => pm.expect(pm.response.json().type).to.eql(\"urn:problem-type:candidate-already-exists\"));"
                     ]
                   }
                 }
@@ -196,7 +215,9 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                      "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                      "pm.test(\"Content-Type is application/problem+json\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                      "pm.test(\"problem type is validation-failed\", () => pm.expect(pm.response.json().type).to.eql(\"urn:problem-type:validation-failed\"));"
                     ]
                   }
                 }
@@ -227,14 +248,16 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));"
+                      "pm.test(\"404 Not Found\", () => pm.response.to.have.status(404));",
+                      "pm.test(\"Content-Type is application/problem+json\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                      "pm.test(\"problem type is candidate-not-found\", () => pm.expect(pm.response.json().type).to.eql(\"urn:problem-type:candidate-not-found\"));"
                     ]
                   }
                 }
               ]
             },
             {
-              "name": "Get with malformed id -> 400",
+              "name": "Get with non-UUID id -> 400",
               "request": {
                 "method": "GET",
                 "header": [],
@@ -258,7 +281,55 @@
                   "script": {
                     "type": "text/javascript",
                     "exec": [
-                      "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));"
+                      "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                      "pm.test(\"Content-Type is application/problem+json\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                      "pm.test(\"problem type is invalid-parameter\", () => pm.expect(pm.response.json().type).to.eql(\"urn:problem-type:invalid-parameter\"));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Register malformed JSON -> 400",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/candidates",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "candidates"
+                  ]
+                },
+                "description": "Body is not valid JSON.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{ not json",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"400 Bad Request\", () => pm.response.to.have.status(400));",
+                      "pm.test(\"Content-Type is application/problem+json\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/problem+json\"));",
+                      "pm.test(\"problem type is malformed-request\", () => pm.expect(pm.response.json().type).to.eql(\"urn:problem-type:malformed-request\"));"
                     ]
                   }
                 }
