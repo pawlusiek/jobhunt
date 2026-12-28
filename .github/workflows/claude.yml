@@ -36,6 +36,11 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
+          # Branch naming (see CLAUDE.md, "Workflow"): feat/<issue-number>-<first words of the title>,
+          # e.g. feat/4-offers-domain-model-skeleton. No `claude/` prefix, no timestamp.
+          branch_prefix: "feat/"
+          branch_name_template: "{{prefix}}{{entityNumber}}-{{description}}"
+
           # This is an optional setting that allows Claude to read CI results on PRs
           additional_permissions: |
             actions: read
