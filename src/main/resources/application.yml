@@ -16,6 +16,11 @@ spring:
   docker:
     compose:
       lifecycle-management: start-only
+  lifecycle:
+    timeout-per-shutdown-phase: 20s   # must stay below Kubernetes terminationGracePeriodSeconds (default 30s)
+
+server:
+  shutdown: graceful   # drain in-flight requests on SIGTERM so rollouts don't cut them (exit 143)
 
 management:
   endpoints:
