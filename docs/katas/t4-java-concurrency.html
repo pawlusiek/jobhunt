@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theory 4 - Concurrency in Java</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / theory 4</p>
+<h1>Theory 4 - Concurrency in Java</h1>
+<p>Theory 2 and 3 were about concurrency <em>in the database</em>: many transactions touching shared rows. This page is the other layer: many threads touching shared
+<em>memory</em> inside one JVM. The rules and tools differ, the bug shapes are the same (lost update, deadlock, check-then-act). There is deliberately <strong>no kata</strong> for this
+page (see the scope rule in the <a href="index.html">index</a>); read it, and recognise these patterns in the katas you do write (the worker pool of
+<a href="05-skip-locked-queue.html">kata 5</a>, the concurrency specs everywhere).</p>
+
+<div class="callout"><strong>Contents</strong>
+1 Race conditions - 2 Thread lifecycle - 3 Creating threads - 4 synchronized - 5 volatile - 6 Memory model and happens-before - 7 CAS and atomics -
+8 java.util.concurrent locks - 9 Executors and pools - 10 CompletableFuture - 11 Concurrent collections - 12 Deadlock, livelock, starvation -
+13 Virtual threads - 14 ThreadLocal and ScopedValue - 15 Patterns - 16 What it means for JobHunt - 17 Check yourself</div>
+
+<h2>1. Why threads are hard: shared memory</h2>
+<p>A <em>process</em> has its own memory; a <em>thread</em> is a unit of execution inside a process that shares the process's heap with its siblings and has only its own stack. Sharing is what makes
+threads cheap to communicate and dangerous to use: two threads can touch the same object at the same instant.</p>
+<p>The standard demonstration is <code>value++</code>. It looks like one operation but is three: read, add one, write back.</p>
+<figure>
+<svg viewBox="0 0 820 250" role="img" aria-label="Two threads incrementing a shared counter lose an update">
+  <text x="130" y="20" class="b">Thread A</text><text x="400" y="20" class="b">Thread B</text><text x="660" y="20" class="b">value</text>
+  <line x1="150" y1="28" x2="150" y2="236" class="life"/><line x1="420" y1="28" x2="420" y2="236" class="life"/><line x1="680" y1="28" x2="680" y2="236" class="life"/>
+  <text x="30" y="52">read 0</text><text x="650" y="52">0</text>
+  <text x="300" y="82">read 0</text>
+  <text x="30" y="112">compute 0 + 1</text><text x="300" y="132">compute 0 + 1</text>
+  <text x="30" y="162">write 1</text><rect x="620" y="146" width="120" height="22" class="good"/><text x="650" y="162">1</text>
+  <text x="300" y="192">write 1</text><rect x="620" y="176" width="120" height="22" class="bad"/><text x="650" y="192">1 (should be 2)</text>
+  <text x="30" y="232" class="m">It is the lost update of theory 2 again, now in RAM. Three ways out: make it atomic, protect it with a lock, or do not share mutable state.</text>
+</svg>
+<figcaption>Figure 1. A read-modify-write on shared state is a race unless something makes it indivisible.</figcaption>
+</figure>
+<p>Everything on this page is one of three answers to that problem: <strong>atomic operations</strong> (CAS, atomics), <strong>mutual exclusion</strong> (locks, <code>synchronized</code>) or
+<strong>immutability / confinement</strong> (nothing shared is ever changed, or each thread has its own copy). The third is by far the cheapest to reason about.</p>
+
+<h2>2. Thread lifecycle</h2>
+<figure>
+<svg viewBox="0 0 820 235" role="img" aria-label="Thread states in Java">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <rect x="10" y="80" width="90" height="36" class="box"/><text x="32" y="103">NEW</text>
+  <rect x="190" y="80" width="130" height="36" class="good"/><text x="205" y="103">RUNNABLE</text>
+  <rect x="440" y="20" width="150" height="36" class="hot"/><text x="455" y="43">BLOCKED</text>
+  <rect x="440" y="80" width="150" height="36" class="hot"/><text x="455" y="103">WAITING</text>
+  <rect x="440" y="140" width="150" height="36" class="hot"/><text x="450" y="163">TIMED_WAITING</text>
+  <rect x="690" y="80" width="120" height="36" class="box"/><text x="702" y="103">TERMINATED</text>
+  <path d="M100 98 L188 98" class="ar"/><text x="108" y="90" class="m">start()</text>
+  <path d="M320 90 L438 40" class="ar"/><path d="M320 98 L438 98" class="ar"/><path d="M320 108 L438 156" class="ar"/>
+  <path d="M590 98 L688 98" class="ar"/><text x="600" y="90" class="m">run() ends</text>
+  <text x="330" y="36" class="m">monitor taken</text><text x="330" y="196" class="m">sleep(ms), wait(ms), join(ms)</text><text x="335" y="76" class="m">wait(), join(), park()</text>
+  <text x="10" y="206" class="m">BLOCKED = waiting to enter a synchronized block. WAITING = voluntarily parked.</text><text x="10" y="224" class="m">RUNNABLE covers both "ready" and "running": the OS decides which.</text>
+</svg>
+<figcaption>Figure 2. The distinction BLOCKED versus WAITING is a favourite interview question and shows in thread dumps.</figcaption>
+</figure>
+
+<h2>3. Creating threads: do not use <code>new Thread()</code> in production</h2>
+<p>A platform thread costs an OS thread and roughly a megabyte of stack, has no upper limit if you create one per request, is not reused, and has no lifecycle management (who stops it, who waits for it). Use an
+<code>ExecutorService</code> (section 9) or virtual threads (section 13). Task types: <code>Runnable</code> returns nothing; <code>Callable&lt;V&gt;</code> returns a value and may throw a checked exception.</p>
+
+<h2>4. <code>synchronized</code> and monitors</h2>
+<p>Every object has a hidden <em>monitor</em>. <code>synchronized</code> takes it. On an instance method it locks <code>this</code>, on a static method the <code>Class</code> object, in a block whatever object you name.</p>
+<ul>
+  <li><strong>Mutual exclusion</strong>: one thread inside at a time for the same monitor.</li>
+  <li><strong>Visibility</strong> (the half people forget): everything a thread wrote before leaving the block is visible to the next thread that enters a block on the same monitor. Without it a write may stay invisible forever in a register or core cache.</li>
+  <li><strong>Reentrant</strong>: the same thread can enter again (a synchronized method calling another), so it does not deadlock against itself.</li>
+  <li><strong>Released automatically</strong> on exit and on exception; you cannot forget to unlock.</li>
+  <li>Prefer locking a <strong>private final lock object</strong> to <code>synchronized (this)</code>: <code>this</code> is visible to the outside, and foreign code can take your lock by accident.</li>
+</ul>
+
+<h2>5. <code>volatile</code></h2>
+<p><code>volatile</code> gives <strong>visibility</strong> and <strong>ordering</strong> for one variable: a write is seen by later reads in other threads, and operations around it are not reordered across it. It gives
+<strong>no atomicity</strong>: <code>volatile int counter; counter++</code> is still a race.</p>
+<table>
+  <tr><th>Use <code>volatile</code> for</th><th>Use <code>synchronized</code> / a lock / an atomic for</th></tr>
+  <tr><td>a flag one thread sets and others read (<code>running = false</code>)</td><td>read-modify-write (<code>count++</code>, check-then-act)</td></tr>
+  <tr><td>safe publication of an immutable object (a configuration snapshot)</td><td>changing several fields that must stay consistent together</td></tr>
+  <tr><td>the reference in double-checked locking</td><td>anything with an invariant across more than one variable</td></tr>
+</table>
+
+<h2>6. The Java Memory Model and happens-before</h2>
+<p>The compiler (JIT) and the CPU are allowed to reorder operations and to keep values in registers and per-core caches, as long as a <em>single</em> thread cannot tell. Other threads can. The Java Memory Model defines when a
+write in one thread is guaranteed to be visible to a read in another: the <strong>happens-before</strong> relation. If write W happens-before read R, R sees W (or something later). If there is no such chain, R may see anything that
+the memory model permits, including stale data.</p>
+<figure>
+<svg viewBox="0 0 820 230" role="img" aria-label="Without volatile the reader can see ready but not x">
+  <text x="110" y="20" class="b">Thread A (writer)</text><text x="520" y="20" class="b">Thread B (reader)</text>
+  <rect x="20" y="34" width="260" height="30" class="box"/><text x="30" y="54">x = 1;</text>
+  <rect x="20" y="70" width="260" height="30" class="box"/><text x="30" y="90">ready = true;</text>
+  <rect x="440" y="34" width="260" height="30" class="box"/><text x="450" y="54">if (ready)</text>
+  <rect x="440" y="70" width="260" height="30" class="bad"/><text x="450" y="90">print(x)   // may print 0 !</text>
+  <text x="20" y="132">Without a happens-before edge the two writes may be reordered or become visible in a different order.</text>
+  <rect x="20" y="146" width="780" height="60" class="good"/>
+  <text x="30" y="168">Make ready volatile: x = 1 happens-before the volatile write; the volatile write happens-before a volatile read that sees it;</text>
+  <text x="30" y="188">that read happens-before print(x). Transitivity gives the chain, and B must see x = 1.</text>
+</svg>
+<figcaption>Figure 3. Visibility is a separate problem from atomicity, and it is real: it needs no exotic hardware to appear.</figcaption>
+</figure>
+<p>The edges you can rely on: <strong>program order</strong> within a thread; <strong>unlock</strong> of a monitor before every later <strong>lock</strong> of it; a <strong>volatile write</strong> before every later read of the same variable;
+<code>Thread.start()</code> before anything in the new thread; everything in a thread before <code>join()</code> returns; the end of a constructor before the publication of its <code>final</code> fields; and <strong>transitivity</strong>. The
+last-but-one is why <strong>immutable objects and records are safely shareable</strong>: all fields final, so any thread that gets a reference sees fully initialised values.</p>
+
+<h2>7. CAS and the atomic classes</h2>
+<p><em>Compare-and-swap</em> is one atomic CPU operation: "if the memory holds X, put Y there and tell me it worked; otherwise do nothing and tell me it failed." <code>AtomicInteger.incrementAndGet()</code> is a loop:
+read the current value, compute the new one, try CAS, and repeat if somebody else changed it meanwhile. No lock, no blocking: that is <em>lock-free</em>. You have met the same pattern as the database
+<code>UPDATE ... WHERE version = ?</code> (theory 3, optimistic locking). It is optimistic concurrency in hardware.</p>
+<figure>
+<svg viewBox="0 0 820 170" role="img" aria-label="CAS retry loop">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <rect x="10" y="50" width="150" height="40" class="box"/><text x="22" y="75">cur = get()</text>
+  <rect x="210" y="50" width="170" height="40" class="box"/><text x="222" y="75">next = cur + 1</text>
+  <rect x="430" y="50" width="180" height="40" class="hot"/><text x="440" y="75">CAS(cur, next) ?</text>
+  <rect x="680" y="50" width="130" height="40" class="good"/><text x="705" y="75">done</text>
+  <path d="M160 70 L208 70" class="ar"/><path d="M380 70 L428 70" class="ar"/><path d="M610 70 L678 70" class="ar"/><text x="625" y="62" class="m">true</text>
+  <path d="M520 92 Q520 150 85 92" class="ar x"/><text x="230" y="146" class="m">false: someone changed it, retry</text>
+</svg>
+<figcaption>Figure 4. Under low contention this beats a lock. Under very high contention the retries burn CPU.</figcaption>
+</figure>
+<ul>
+  <li><code>AtomicInteger</code>, <code>AtomicLong</code>, <code>AtomicReference</code>: one variable, simple operations (<code>incrementAndGet</code>, <code>compareAndSet</code>, <code>updateAndGet(fn)</code>).</li>
+  <li><code>LongAdder</code>: for a counter updated by many threads and read rarely (metrics). It spreads writes over several cells and sums them on read, so writers do not collide.</li>
+  <li><strong>ABA problem</strong>: a CAS compares values only. If the value went 5, 10, 5 in between, the CAS succeeds although the state changed. Harmless for a counter, a real bug for pointer-based lock-free structures.
+      <code>AtomicStampedReference</code> adds a version stamp to defeat it.</li>
+  <li>Atomics protect <em>one</em> variable. Two variables that must change together need a lock, or one immutable object swapped atomically through an <code>AtomicReference</code>.</li>
+</ul>
+
+<h2>8. Locks from <code>java.util.concurrent.locks</code></h2>
+<table>
+  <tr><th>Tool</th><th>Gives you over <code>synchronized</code></th><th>Cost / catch</th></tr>
+  <tr><td><code>ReentrantLock</code></td><td><code>tryLock(timeout)</code> (give up instead of waiting forever), <code>lockInterruptibly()</code>, optional fairness (FIFO), several <code>Condition</code> queues per lock</td><td>you must <code>unlock()</code> in <code>finally</code>; fairness lowers throughput</td></tr>
+  <tr><td><code>ReentrantReadWriteLock</code></td><td>many readers or one writer</td><td>worth it only when reads dominate and the critical section is not tiny</td></tr>
+  <tr><td><code>StampedLock</code></td><td><em>optimistic read</em>: read without a lock, then <code>validate</code> the stamp and retry on conflict</td><td>not reentrant, easy to misuse; only for hot read-mostly data</td></tr>
+</table>
+<p>Default to <code>synchronized</code> or a plain <code>ReentrantLock</code>; reach for the others when you have a measured reason. <code>tryLock</code> with a timeout is also the cheapest deadlock defence, as in
+<a href="t3-locks-deadlocks-patterns.html">theory 3</a> with <code>lock_timeout</code>.</p>
+
+<h2>9. Executors and thread pools</h2>
+<p>An <code>ExecutorService</code> separates <em>what</em> to run from <em>which threads run it</em>. <code>submit(callable)</code> returns a <code>Future</code>: <code>get()</code> blocks for the result (or the exception), <code>get(timeout)</code> bounds the wait,
+<code>cancel()</code> tries to stop it. Shut down with <code>shutdown()</code> (finish what is queued) and <code>awaitTermination()</code>.</p>
+<div class="callout trap"><strong>Trap: the convenience factories</strong>
+<code>newCachedThreadPool()</code> has no thread limit (a burst becomes an out-of-memory error). <code>newFixedThreadPool(n)</code> and <code>newSingleThreadExecutor()</code> have a limit on threads but an <em>unbounded queue</em> (a burst becomes a memory problem
+and a latency problem). Build a <code>ThreadPoolExecutor</code> yourself with a bounded queue.</div>
+<figure>
+<svg viewBox="0 0 820 260" role="img" aria-label="ThreadPoolExecutor decision flow">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <rect x="10" y="100" width="110" height="40" class="box"/><text x="30" y="125">new task</text>
+  <rect x="170" y="100" width="190" height="40" class="hot"/><text x="180" y="125">fewer than core threads?</text>
+  <rect x="170" y="20" width="190" height="40" class="good"/><text x="180" y="45">start a new thread</text>
+  <rect x="410" y="100" width="170" height="40" class="hot"/><text x="420" y="125">queue has room?</text>
+  <rect x="410" y="20" width="170" height="40" class="good"/><text x="420" y="45">enqueue; core threads take it</text>
+  <rect x="630" y="100" width="180" height="40" class="hot"/><text x="640" y="125">below max threads?</text>
+  <rect x="630" y="20" width="180" height="40" class="good"/><text x="640" y="45">start an extra thread</text>
+  <rect x="630" y="190" width="180" height="40" class="bad"/><text x="640" y="215">rejection policy</text>
+  <path d="M120 120 L168 120" class="ar"/><path d="M265 98 L265 62" class="ar"/><text x="275" y="82" class="m">yes</text>
+  <path d="M360 120 L408 120" class="ar"/><text x="368" y="112" class="m">no</text><path d="M495 98 L495 62" class="ar"/><text x="505" y="82" class="m">yes</text>
+  <path d="M580 120 L628 120" class="ar"/><text x="588" y="112" class="m">no</text><path d="M720 98 L720 62" class="ar"/><text x="730" y="82" class="m">yes</text>
+  <path d="M720 142 L720 188" class="ar"/><text x="730" y="168" class="m">no</text>
+  <text x="10" y="250" class="m">Order matters: the pool grows to max only AFTER the queue is full. A huge queue means the pool never grows beyond core.</text>
+</svg>
+<figcaption>Figure 5. How <code>ThreadPoolExecutor</code> decides. Core size, queue size and max size together define the behaviour.</figcaption>
+</figure>
+<p><strong>Rejection policies</strong> when everything is full: <code>AbortPolicy</code> (throw, the default), <code>CallerRunsPolicy</code> (the submitting thread runs the task itself: natural back-pressure, the producer slows down),
+<code>DiscardPolicy</code> and <code>DiscardOldestPolicy</code> (silently drop; dangerous). Name your threads (a <code>ThreadFactory</code>) so that thread dumps and logs are readable. <code>ScheduledExecutorService</code> runs delayed or periodic work:
+<em>fixed rate</em> starts runs on a fixed clock (and queues up if one overruns), <em>fixed delay</em> waits a fixed pause after each run finishes. A periodic task that throws is cancelled silently; catch exceptions inside it.</p>
+<p>Sizing in one paragraph: CPU-bound work wants about one thread per core; I/O-bound work wants many more (threads mostly wait), or virtual threads (section 13). Measure.</p>
+
+<h2>10. <code>CompletableFuture</code></h2>
+<p><code>Future.get()</code> blocks. <code>CompletableFuture</code> lets you describe a pipeline that runs when results arrive, without parking a thread for each step.</p>
+<table>
+  <tr><th>Method</th><th>Meaning</th><th>Analogy</th></tr>
+  <tr><td><code>supplyAsync(fn, executor)</code></td><td>start work on an executor</td><td>source</td></tr>
+  <tr><td><code>thenApply(fn)</code></td><td>transform the result</td><td><code>map</code></td></tr>
+  <tr><td><code>thenCompose(fn)</code></td><td><code>fn</code> itself returns a future; flatten it</td><td><code>flatMap</code></td></tr>
+  <tr><td><code>thenCombine(other, fn)</code></td><td>join two independent results</td><td><code>zip</code></td></tr>
+  <tr><td><code>allOf(...)</code>, <code>anyOf(...)</code></td><td>wait for all / the first</td><td>fan-in</td></tr>
+  <tr><td><code>exceptionally(fn)</code>, <code>handle((v, ex) -&gt; ...)</code></td><td>recover; <code>handle</code> sees success and failure</td><td>catch</td></tr>
+  <tr><td><code>orTimeout(...)</code>, <code>completeOnTimeout(...)</code></td><td>bound the wait</td><td>deadline</td></tr>
+</table>
+<figure>
+<svg viewBox="0 0 820 200" role="img" aria-label="Parallel calls combined">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <text x="10" y="20" class="b">Sequential: 3 calls one after another = a + b + c</text>
+  <rect x="10" y="28" width="150" height="24" class="bad"/><rect x="160" y="28" width="150" height="24" class="bad"/><rect x="310" y="28" width="150" height="24" class="bad"/>
+  <text x="10" y="92" class="b">Parallel with CompletableFuture: independent calls overlap = max(a, b, c) + combine</text>
+  <rect x="10" y="100" width="150" height="24" class="good"/><text x="18" y="117">call A</text>
+  <rect x="10" y="128" width="150" height="24" class="good"/><text x="18" y="145">call B</text>
+  <rect x="10" y="156" width="150" height="24" class="good"/><text x="18" y="173">call C</text>
+  <path d="M160 112 L230 140" class="ar"/><path d="M160 140 L230 140" class="ar"/><path d="M160 168 L230 140" class="ar"/>
+  <rect x="232" y="128" width="130" height="24" class="hot"/><text x="240" y="145">thenCombine</text>
+</svg>
+<figcaption>Figure 6. Use it where steps are independent (a risk check, a balance check, a provider lookup) and I/O-bound.</figcaption>
+</figure>
+<div class="callout trap"><strong>Traps</strong>
+(1) The default executor is the JVM-wide <code>ForkJoinPool.commonPool()</code>; a few blocking tasks can starve the whole application. Always pass your own executor.
+(2) A synchronous callback (<code>thenApply</code>) runs on whichever thread completed the previous stage, perhaps your HTTP server thread; use the <code>...Async(fn, executor)</code> variant for anything heavy.
+(3) Calling <code>get()</code> or <code>join()</code> inside a pipeline throws away the point of it.
+(4) An exception inside a stage is wrapped in <code>CompletionException</code>.</div>
+
+<h2>11. Concurrent collections</h2>
+<ul>
+  <li><strong><code>HashMap</code>, <code>ArrayList</code> are not thread-safe.</strong> Concurrent modification gives anything from a <code>ConcurrentModificationException</code> to lost entries and corrupted structure.</li>
+  <li><strong><code>ConcurrentHashMap</code></strong>: buckets are synchronised independently (and the first insert into an empty bucket is a CAS), so threads touching different keys rarely collide. Iterators are <em>weakly consistent</em>: no exception, but they may or may not
+      show concurrent changes. The atomic updates are <code>compute</code>, <code>computeIfAbsent</code>, <code>merge</code>. The pattern <code>map.get(k)</code> then <code>map.put(k, v + 1)</code> is a race: two threads both read 5 and both write 6.</li>
+  <li><strong><code>CopyOnWriteArrayList</code></strong>: every write copies the whole array; reads need no lock and see a stable snapshot. Right for listeners and rarely changing registries, wrong for frequent writes.</li>
+  <li><strong><code>BlockingQueue</code></strong>, the producer-consumer workhorse: <code>put</code> blocks when full (that is back-pressure), <code>take</code> blocks when empty, <code>offer</code>/<code>poll</code> with a timeout do not block forever.
+      <code>ArrayBlockingQueue</code> (bounded array, predictable), <code>LinkedBlockingQueue</code> (optionally bounded), <code>SynchronousQueue</code> (hand-off, no storage), <code>PriorityBlockingQueue</code>, <code>DelayQueue</code>.</li>
+  <li><strong><code>ConcurrentLinkedQueue</code></strong>: unbounded, lock-free, never blocks; use when you do not need back-pressure.</li>
+</ul>
+
+<h2>12. Deadlock, livelock, starvation</h2>
+<p><strong>Deadlock</strong> needs four conditions at once (Coffman): mutual exclusion, hold-and-wait, no preemption, circular wait. Break any one and it cannot happen. In practice you break circular wait by <strong>lock ordering</strong> (always acquire in the
+same global order, for example by account id; this is the same rule as for database rows in theory 3), or hold-and-wait by <code>tryLock</code> with a timeout and back-off.</p>
+<figure>
+<svg viewBox="0 0 820 180" role="img" aria-label="Deadlock between two synchronized blocks, fixed by ordering">
+  <text x="10" y="20" class="b">Deadlock</text>
+  <rect x="10" y="30" width="360" height="26" class="box"/><text x="18" y="48">A: transfer(acc1, acc2): lock acc1, then wants acc2</text>
+  <rect x="10" y="60" width="360" height="26" class="box"/><text x="18" y="78">B: transfer(acc2, acc1): lock acc2, then wants acc1</text>
+  <rect x="10" y="94" width="360" height="26" class="bad"/><text x="18" y="112">each holds what the other needs: stuck forever</text>
+  <text x="430" y="20" class="b">Fixed by ordering</text>
+  <rect x="430" y="30" width="380" height="26" class="box"/><text x="438" y="48">both lock the account with the smaller id first</text>
+  <rect x="430" y="60" width="380" height="26" class="good"/><text x="438" y="78">one waits at the first lock; there is no cycle</text>
+  <text x="10" y="156" class="m">Diagnose in production with a thread dump (jstack &lt;pid&gt;, or jcmd): the JVM reports "Found one Java-level deadlock" with owners and waiters.</text>
+</svg>
+<figcaption>Figure 7.</figcaption>
+</figure>
+<p><strong>Livelock</strong>: threads are busy reacting to each other (both back off and retry at the same moment) but nothing progresses; cure it with randomised exponential back-off. <strong>Starvation</strong>: a thread never gets the lock or the CPU; thread priorities are only hints,
+so use a fair lock if FIFO matters. A <strong>race condition</strong> is the general name for "the result depends on timing".</p>
+
+<h2>13. Virtual threads (Java 21+)</h2>
+<p>A backend thread spends nearly all its life waiting for I/O (a database, an HTTP call), holding about a megabyte of stack and an OS thread while it waits. Thousands are fine, hundreds of thousands are not. Reactive programming
+solves it by never blocking, at the price of code that is hard to read, debug and trace.</p>
+<p><strong>Virtual threads</strong> keep the simple blocking style. They are managed by the JVM, cost a few kilobytes, and are multiplexed onto a small pool of <em>carrier</em> platform threads. When a virtual thread blocks on I/O the JVM unmounts it and the carrier runs another one.</p>
+<figure>
+<svg viewBox="0 0 820 240" role="img" aria-label="Virtual threads multiplexed on carrier threads">
+  <text x="10" y="20" class="b">Platform threads: one OS thread per task, parked while waiting</text>
+  <rect x="10" y="28" width="780" height="26" class="bad"/><text x="20" y="46">task 1 (waiting on I/O, thread blocked)</text>
+  <rect x="10" y="58" width="780" height="26" class="bad"/><text x="20" y="76">task 2 (waiting on I/O, thread blocked)</text>
+  <text x="10" y="116" class="b">Virtual threads: many tasks, few carriers</text>
+  <rect x="10" y="124" width="780" height="26" class="good"/><text x="20" y="142">carrier 1:  vt1 runs | vt1 waits (unmounted) -&gt; vt4 runs | vt7 runs | vt1 resumes ...</text>
+  <rect x="10" y="154" width="780" height="26" class="good"/><text x="20" y="172">carrier 2:  vt2 runs | vt5 runs | vt2 resumes | vt9 runs ...</text>
+  <text x="10" y="212" class="m">Blocking code, async behaviour. Use one virtual thread per task and do not pool them: they are cheap to create.</text>
+</svg>
+<figcaption>Figure 8.</figcaption>
+</figure>
+<ul>
+  <li><strong>Good for</strong>: I/O-bound, thread-per-request servers, replacing reactive code. <strong>Not for</strong>: CPU-bound work (no speed-up; use a bounded pool or <code>ForkJoinPool</code>) or tiny tasks.</li>
+  <li><strong>Creating them</strong>: <code>Thread.startVirtualThread(r)</code> or <code>Executors.newVirtualThreadPerTaskExecutor()</code> in a try-with-resources.</li>
+  <li><strong>Pinning</strong>: inside a <code>synchronized</code> block (in Java 21) a virtual thread cannot unmount, so a blocking call there holds its carrier. Use <code>ReentrantLock</code> in hot paths with I/O on Java 21. The synchronized pinning was removed in Java 24, so on the
+      Java 25 that JobHunt uses it is not the problem it was.</li>
+  <li><strong>Pitfalls</strong>: limits no longer come from the thread count, so something else must bound concurrency (a semaphore, the connection pool size). 10&nbsp;000 virtual threads waiting for a pool of 10 database connections is fine; 10&nbsp;000 hitting a downstream service is not.
+      <code>ThreadLocal</code>s are copied per virtual thread, so large ones multiply.</li>
+  <li><strong>Spring Boot</strong>: a property switches the web server and task execution to virtual threads; check the reference for your exact version before relying on it.</li>
+</ul>
+
+<h2>14. <code>ThreadLocal</code> and <code>ScopedValue</code></h2>
+<p><code>ThreadLocal&lt;T&gt;</code> gives each thread its own copy of a value: per-thread non-thread-safe helpers, and context that must follow the request without being passed everywhere (request id for logging, security context, the current transaction in Spring).</p>
+<div class="callout trap"><strong>Trap: leaks in pools</strong>
+Pooled threads live as long as the application, so a value set on a pooled thread and never removed stays attached to it, and can be seen by the <em>next, unrelated request</em> (a data leak) and can keep classes and objects alive. Always
+<code>remove()</code> in a <code>finally</code>. Context does not propagate to other threads automatically either; <code>InheritableThreadLocal</code> only works for threads created directly, not for pool threads. Frameworks solve this with task decorators.</div>
+<p><code>ScopedValue</code> (Java 21+ preview, finalised later) is the successor: immutable, bound for the duration of a call (<code>where(KEY, value).run(...)</code>), nothing to clean up, and designed for virtual threads.</p>
+
+<h2>15. Patterns</h2>
+<ul>
+  <li><strong>Producer-consumer</strong> with a bounded <code>BlockingQueue</code>: the bound gives back-pressure; stop consumers with a "poison pill" element.</li>
+  <li><strong>Immutability</strong>: final class, final fields, no setters, defensive copies of mutable inputs and outputs. A Java <code>record</code> gives the first three for free (watch out for mutable components such as a <code>List</code>: copy it with <code>List.copyOf</code>).</li>
+  <li><strong>Double-checked locking</strong> for lazy initialisation needs a <code>volatile</code> field, otherwise another thread can see a non-null reference to a half-constructed object. In practice prefer the <strong>holder idiom</strong> (a private static nested class whose static field
+      holds the instance; the JVM initialises classes thread-safely and lazily) or simply let the framework manage the singleton, as Spring does.</li>
+  <li><strong>Confinement</strong>: keep mutable state inside one thread and communicate by passing immutable messages; the cheapest way to avoid locks.</li>
+  <li><strong>Check-then-act</strong> is the bug behind most of the others: <code>if (!map.containsKey(k)) map.put(k, v)</code>, "if the file does not exist create it", "if the balance is enough subtract". Replace with one atomic operation (<code>putIfAbsent</code>, <code>computeIfAbsent</code>, an atomic
+      conditional update, a unique constraint in the database).</li>
+</ul>
+
+<h2>16. What it means for JobHunt</h2>
+<ul>
+  <li>The only place JobHunt itself creates threads soon is the worker pool of <a href="05-skip-locked-queue.html">kata 5</a>: a bounded <code>ThreadPoolExecutor</code> (or virtual threads) with named threads, a graceful stop that lets in-flight jobs finish
+      (issue #14's graceful shutdown covers the web server, not your own pool), and the real throttle being the database connection pool.</li>
+  <li>The offers importer (later block) is I/O-bound and fans out to several portals: <code>CompletableFuture</code> with your own executor and per-call timeouts, or one virtual thread per portal. Never an unbounded pool.</li>
+  <li>The concurrency specs you write (two threads released by a latch or barrier, repeated many times) are the Java-level mirror of this page: they work because a barrier forces the interleaving you want to test.</li>
+  <li>Application state such as caches: a <code>ConcurrentHashMap</code> with <code>computeIfAbsent</code> is fine in one instance, and wrong the moment there are two pods (kata 4, variant "in-memory map"): shared state across instances lives in the database.</li>
+</ul>
+<p><strong>Worth knowing, deliberately not a kata</strong>: <code>ForkJoinPool</code> and parallel streams for CPU work, the <code>Phaser</code>/<code>CyclicBarrier</code>/<code>CountDownLatch</code>/<code>Semaphore</code> synchronisers beyond their use in tests, reactive streams (WebFlux, Reactor), structured concurrency (<code>StructuredTaskScope</code>), JIT and memory-model
+details such as the <code>VarHandle</code> access modes, and lock-free data-structure design.</p>
+
+<h2>17. Check yourself</h2>
+<ol>
+  <li>Process versus thread: what do threads share?</li>
+  <li>Walk through the race on <code>counter++</code> step by step.</li>
+  <li>Thread states; BLOCKED versus WAITING.</li>
+  <li>Why is <code>new Thread()</code> per task an anti-pattern?</li>
+  <li>What does <code>synchronized</code> give besides mutual exclusion?</li>
+  <li>What does <code>volatile</code> give, and what does it not?</li>
+  <li>Define happens-before and give three edges.</li>
+  <li>How does CAS work? Show the retry loop. What is the ABA problem?</li>
+  <li>When is <code>ReentrantLock</code> better than <code>synchronized</code>? When is <code>LongAdder</code> better than <code>AtomicLong</code>?</li>
+  <li>Why are <code>newCachedThreadPool</code> and <code>newFixedThreadPool</code> dangerous? Describe how <code>ThreadPoolExecutor</code> decides between queueing and growing.</li>
+  <li>What does <code>CallerRunsPolicy</code> do and why is it back-pressure?</li>
+  <li><code>thenApply</code> versus <code>thenCompose</code>; why pass your own executor?</li>
+  <li>Why is <code>map.put(k, map.get(k) + 1)</code> a race on a <code>ConcurrentHashMap</code>? What is the correct call?</li>
+  <li>The four conditions for deadlock; how does lock ordering break one?</li>
+  <li>What are virtual threads, when do you use them, what is pinning?</li>
+  <li>How can a <code>ThreadLocal</code> leak in a pool?</li>
+  <li>Why does double-checked locking need <code>volatile</code>?</li>
+  <li>Why are records safe to share between threads?</li>
+</ol>
+</main>
+</body>
+</html>
