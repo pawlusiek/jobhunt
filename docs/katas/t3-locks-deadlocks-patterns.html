@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theory 3 - Locks, optimistic vs pessimistic, deadlocks, application patterns</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / theory 3</p>
+<h1>Theory 3 - Locks, optimistic vs pessimistic, deadlocks, application patterns</h1>
+<p>Second half of the concurrency reading; assumes <a href="t2-transactions-isolation-mvcc.html">theory 2</a>. It feeds
+<a href="03-optimistic-locking.html">kata 3</a>, <a href="04-idempotency-keys.html">kata 4</a> and <a href="05-skip-locked-queue.html">kata 5</a>.</p>
+
+<div class="callout"><strong>Contents</strong>
+1 Row locks - 2 Table locks - 3 NOWAIT, SKIP LOCKED, advisory locks - 4 Pessimistic vs optimistic - 5 Optimistic locking in detail -
+6 Deadlocks - 7 Five application patterns - 8 Retrying correctly - 9 The Java and Spring side - 10 Not implemented, but worth knowing - 11 Check yourself</div>
+
+<h2>1. Row locks</h2>
+<p>MVCC means readers never wait for writers. <strong>Writers do wait for writers</strong>: an <code>UPDATE</code> or <code>DELETE</code> takes a lock on each row it changes and keeps it until the
+transaction ends. You can also take the lock yourself, in advance, with <code>SELECT ... FOR &lt;mode&gt;</code>. A plain <code>SELECT</code> without <code>FOR</code> never waits and never blocks.</p>
+<table>
+  <tr><th>Mode</th><th>Meaning</th><th>Typical use</th></tr>
+  <tr><td><code>FOR UPDATE</code></td><td>strongest; I will change or delete this row</td><td>read-decide-write on one row</td></tr>
+  <tr><td><code>FOR NO KEY UPDATE</code></td><td>I will change non-key columns; still lets others take <code>FOR KEY SHARE</code></td><td>what a plain <code>UPDATE</code> takes; usually enough, and less blocking</td></tr>
+  <tr><td><code>FOR SHARE</code></td><td>I read this row and nobody may change it; others may also share</td><td>"this parent must not change while I insert children"</td></tr>
+  <tr><td><code>FOR KEY SHARE</code></td><td>weakest; the key must not change</td><td>taken automatically by foreign-key checks</td></tr>
+</table>
+<p>Compatibility: ✓ means the second transaction can take the lock at the same time, ✗ means it waits.</p>
+<table>
+  <tr><th>held \ requested</th><th>FOR UPDATE</th><th>FOR NO KEY UPDATE</th><th>FOR SHARE</th><th>FOR KEY SHARE</th></tr>
+  <tr><td><strong>FOR UPDATE</strong></td><td>✗</td><td>✗</td><td>✗</td><td>✗</td></tr>
+  <tr><td><strong>FOR NO KEY UPDATE</strong></td><td>✗</td><td>✗</td><td>✗</td><td>✓</td></tr>
+  <tr><td><strong>FOR SHARE</strong></td><td>✗</td><td>✗</td><td>✓</td><td>✓</td></tr>
+  <tr><td><strong>FOR KEY SHARE</strong></td><td>✗</td><td>✓</td><td>✓</td><td>✓</td></tr>
+</table>
+
+<figure>
+<svg viewBox="0 0 820 250" role="img" aria-label="Second FOR UPDATE waits, plain SELECT does not">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <text x="90" y="20" class="b">T1</text><text x="330" y="20" class="b">T2</text><text x="560" y="20" class="b">T3 (reader)</text>
+  <line x1="100" y1="28" x2="100" y2="236" class="life"/><line x1="340" y1="28" x2="340" y2="236" class="life"/><line x1="600" y1="28" x2="600" y2="236" class="life"/>
+  <rect x="20" y="40" width="170" height="26" class="good"/><text x="28" y="58">SELECT ... FOR UPDATE</text>
+  <rect x="250" y="80" width="170" height="26" class="bad"/><text x="258" y="98">FOR UPDATE: waits</text>
+  <rect x="520" y="80" width="170" height="26" class="good"/><text x="528" y="98">plain SELECT: instant</text>
+  <rect x="20" y="130" width="170" height="26" class="box"/><text x="28" y="148">UPDATE ...; COMMIT</text>
+  <path d="M190 143 L250 118" class="ar"/>
+  <rect x="250" y="160" width="170" height="26" class="good"/><text x="258" y="178">now gets the lock</text>
+  <text x="20" y="226" class="m">T3 sees the old committed version the whole time. T2 sees the new one once it gets the lock (and re-checks its WHERE).</text>
+</svg>
+<figcaption>Figure 1. Locks stop writers. Readers use snapshots and are not part of this queue.</figcaption>
+</figure>
+
+<h2>2. Table locks (short)</h2>
+<p>PostgreSQL has eight table-level modes; four are worth remembering. <code>ACCESS SHARE</code> (every <code>SELECT</code>), <code>ROW EXCLUSIVE</code> (<code>INSERT</code>/<code>UPDATE</code>/<code>DELETE</code>),
+<code>SHARE</code> (<code>CREATE INDEX</code> without <code>CONCURRENTLY</code>: blocks writes) and <code>ACCESS EXCLUSIVE</code> (<code>ALTER TABLE</code>, <code>DROP TABLE</code>, <code>VACUUM FULL</code>: blocks <em>everything</em>,
+even reads).</p>
+<div class="callout trap"><strong>Trap: the queue behind an ALTER TABLE</strong>
+A migration that needs <code>ACCESS EXCLUSIVE</code> waits behind a long-running query; while it waits, every new query waits behind <em>it</em>. A harmless-looking migration can freeze the service. Use a
+short <code>lock_timeout</code> in migrations and run them when the table is quiet. Flyway migrations on JobHunt should start with <code>SET lock_timeout</code> once the data is real.</div>
+
+<h2>3. NOWAIT, SKIP LOCKED, advisory locks</h2>
+<ul>
+  <li><strong><code>FOR UPDATE NOWAIT</code></strong>: if the row is locked, fail immediately instead of waiting. Use when "somebody is already doing it" should be an answer, not a delay.</li>
+  <li><strong><code>FOR UPDATE SKIP LOCKED</code></strong>: silently skip locked rows and take the next free ones. Made for work queues; each worker gets different rows without waiting. Trade-off: the
+      result is not a consistent view of the table, so never use it where "all rows" matters. This is <a href="05-skip-locked-queue.html">kata 5</a>.</li>
+  <li><strong>Advisory locks</strong>: locks on a number you choose, not on any row. <code>pg_advisory_xact_lock(key)</code> waits, <code>pg_try_advisory_xact_lock(key)</code> returns true/false at once; the
+      <code>xact</code> variants are released at commit or rollback, the session variants only when you unlock or disconnect (dangerous with connection pools). Uses: "only one instance runs this scheduled job",
+      "only one process runs migrations", serialising work per business key (per candidate) without a row to lock.</li>
+  <li><strong><code>lock_timeout</code></strong> and <strong><code>statement_timeout</code></strong>: always set sensible values; a request that waits forever is a production incident.</li>
+</ul>
+
+<h2>4. Pessimistic vs optimistic locking</h2>
+<p>Both prevent the lost update. They differ in <em>when</em> you pay.</p>
+<figure>
+<svg viewBox="0 0 820 300" role="img" aria-label="Pessimistic waits up front, optimistic detects the conflict at write time">
+  <text x="10" y="20" class="b">Pessimistic: take the lock first, others wait</text>
+  <rect x="10" y="30" width="130" height="28" class="box"/><text x="18" y="49">T1 lock row</text>
+  <rect x="140" y="30" width="330" height="28" class="good"/><text x="150" y="49">T1 reads, thinks, writes, commits</text>
+  <rect x="140" y="62" width="330" height="28" class="hot"/><text x="150" y="81">T2 waits for the lock (blocked, holds a connection)</text>
+  <rect x="470" y="62" width="250" height="28" class="good"/><text x="480" y="81">T2 runs on the new state</text>
+  <text x="10" y="128" class="b">Optimistic: do not lock, verify at the end</text>
+  <rect x="10" y="138" width="460" height="28" class="good"/><text x="20" y="157">T1 reads v3, thinks, writes WHERE version = 3, commits (v4)</text>
+  <rect x="10" y="170" width="520" height="28" class="box"/><text x="20" y="189">T2 reads v3, thinks, writes WHERE version = 3 ...</text>
+  <rect x="530" y="170" width="190" height="28" class="bad"/><text x="540" y="189">0 rows: conflict, retry</text>
+  <text x="10" y="236" class="m">Pessimistic: conflicts become waiting. Safe, but a held lock is a held resource.</text>
+  <text x="10" y="258" class="m">Optimistic: conflicts become errors. Nothing is held while the user thinks, but contended rows cause retries.</text>
+  <text x="10" y="280" class="m">Rule of thumb: rare conflicts + long think time = optimistic. Frequent conflicts + short critical section = pessimistic (or a single atomic statement).</text>
+</svg>
+<figcaption>Figure 2.</figcaption>
+</figure>
+<table>
+  <tr><th></th><th>Pessimistic (<code>FOR UPDATE</code>)</th><th>Optimistic (version / conditional update)</th></tr>
+  <tr><td>Conflict handling</td><td>wait</td><td>fail and retry or tell the user</td></tr>
+  <tr><td>Locks held across user think time</td><td>must not (a lock cannot span two HTTP requests safely)</td><td>nothing is held</td></tr>
+  <tr><td>Hot row, many writers</td><td>serialises them cleanly; throughput limited by the critical section</td><td>most attempts fail; wasted work</td></tr>
+  <tr><td>Deadlock risk</td><td>yes, when locking several rows</td><td>none from this mechanism</td></tr>
+  <tr><td>Needs a schema change</td><td>no</td><td>a <code>version</code> (or similar) column</td></tr>
+  <tr><td>Works across several requests (read now, write later)</td><td>no</td><td>yes, that is its main use</td></tr>
+  <tr><td>Failure mode</td><td>timeouts, long queues, pool exhaustion</td><td>retry storms under contention</td></tr>
+</table>
+<p>A third family sits beside them: make the operation <strong>one atomic statement</strong> and need neither. <code>UPDATE accounts SET balance = balance - 100 WHERE id = ? AND balance &gt;= 100</code> is race-free at Read
+Committed; check the number of affected rows. If the cause of a failed attempt matters ("no such account" versus "insufficient funds"), distinguish with a follow-up query, or use <code>RETURNING</code>.</p>
+
+<h2>5. Optimistic locking in detail</h2>
+<h3>5.1 The version column</h3>
+<p>Add <code>version BIGINT NOT NULL DEFAULT 0</code>. Every update does <code>SET ..., version = version + 1 WHERE id = ? AND version = ?</code> and checks the affected row count; 0 means someone else won. The
+check and the write are one statement, so there is no gap to race in. The version is just a counter; timestamps and content hashes can play the same role but are weaker (resolution, collisions) or costlier.</p>
+<h3>5.2 With JPA</h3>
+<p><code>@Version</code> makes Hibernate add the condition and the increment, and throw an <code>OptimisticLockException</code> (Spring translates it to <code>ObjectOptimisticLockingFailureException</code>) when 0 rows match. Two details decide
+whether it protects you:</p>
+<ul>
+  <li>The version compared must be the one <strong>the client saw</strong>, not the one you just loaded. Loading the row and saving it in the same request protects only against changes in the milliseconds in between.</li>
+  <li>It only fires on an entity update through the persistence context. Bulk JPQL/SQL updates bypass it unless you bump the version yourself.</li>
+</ul>
+<h3>5.3 Over HTTP</h3>
+<p>HTTP has the mechanism built in: the server returns an <code>ETag</code> header with the representation; the client sends it back in <code>If-Match</code> on <code>PUT</code>/<code>PATCH</code>/<code>DELETE</code>. If it no longer matches, the server answers
+<code>412 Precondition Failed</code>; if the header is required but missing, <code>428 Precondition Required</code>. Many APIs use <code>409 Conflict</code> with a body instead; whichever you choose, document it and give the problem a stable <code>type</code>.</p>
+<figure>
+<svg viewBox="0 0 820 170" role="img" aria-label="ETag and If-Match flow">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <text x="60" y="20" class="b">Client</text><text x="700" y="20" class="b">API</text>
+  <line x1="80" y1="28" x2="80" y2="160" class="life"/><line x1="710" y1="28" x2="710" y2="160" class="life"/>
+  <path d="M80 46 L705 46" class="ar"/><text x="300" y="40" class="m">GET /candidates/42</text>
+  <path d="M705 76 L85 76" class="ar ret"/><text x="260" y="70" class="m">200, ETag: "3"</text>
+  <path d="M80 106 L705 106" class="ar"/><text x="220" y="100" class="m">PATCH /candidates/42, If-Match: "3"</text>
+  <path d="M705 136 L85 136" class="ar ret"/><text x="230" y="130" class="m">200 ETag "4"   or   412 (stale)   or   428 (header missing)</text>
+</svg>
+<figcaption>Figure 3. The version is part of the resource's identity on the wire.</figcaption>
+</figure>
+<h3>5.4 What to do on conflict</h3>
+<ul>
+  <li><strong>Tell the user</strong> (forms): "someone changed this; here is the current state". Often the right answer, because a human has to decide.</li>
+  <li><strong>Retry automatically</strong> (machine clients, idempotent operations): reload, re-apply the change, try again, with a limit and a small randomised delay.</li>
+  <li><strong>Merge</strong> when the changes touch different fields. Cheap to say, subtle to get right; two edits of the same field are a real conflict.</li>
+</ul>
+
+<h2>6. Deadlocks</h2>
+<p>A deadlock is a cycle of waits: T1 holds A and wants B, T2 holds B and wants A. Neither can proceed. It needs at least two locks taken in different orders.</p>
+<figure>
+<svg viewBox="0 0 820 270" role="img" aria-label="Deadlock between two transfers">
+  <text x="90" y="20" class="b">T1: transfer A to B</text><text x="470" y="20" class="b">T2: transfer B to A</text>
+  <line x1="150" y1="28" x2="150" y2="250" class="life"/><line x1="560" y1="28" x2="560" y2="250" class="life"/>
+  <rect x="40" y="40" width="240" height="26" class="good"/><text x="48" y="58">lock row A (FOR UPDATE)</text>
+  <rect x="440" y="76" width="240" height="26" class="good"/><text x="448" y="94">lock row B (FOR UPDATE)</text>
+  <rect x="40" y="116" width="240" height="26" class="hot"/><text x="48" y="134">lock row B: waits for T2</text>
+  <rect x="440" y="152" width="240" height="26" class="hot"/><text x="448" y="170">lock row A: waits for T1</text>
+  <rect x="250" y="196" width="320" height="30" class="bad"/><text x="262" y="216" class="b">cycle: after deadlock_timeout (1 s) one is aborted</text>
+  <text x="40" y="250" class="m">ERROR: deadlock detected (SQLSTATE 40P01). The other transaction continues; the victim must retry.</text>
+</svg>
+<figcaption>Figure 4. The textbook deadlock.</figcaption>
+</figure>
+<p>PostgreSQL does not detect it instantly: after <code>deadlock_timeout</code> (default 1 s) of waiting, it checks the wait-for graph, and if it finds a cycle it aborts one transaction.</p>
+<h3>Avoiding them</h3>
+<ol>
+  <li><strong>Lock in a global order.</strong> Always lock rows in the same order, for example ascending by id. Two transfers then both go for <code>min(A,B)</code> first; one waits, no cycle.</li>
+  <li>Keep transactions short and touch as few rows as possible.</li>
+  <li>Take the strongest lock you will need first (do not take a share lock and upgrade later).</li>
+  <li>Lock in one statement when you can (<code>SELECT ... WHERE id IN (...) ORDER BY id FOR UPDATE</code>), because the order inside one statement follows the <code>ORDER BY</code>.</li>
+  <li>Even so, expect deadlocks occasionally and <strong>retry</strong> on <code>40P01</code> and <code>40001</code>.</li>
+</ol>
+<div class="callout trap"><strong>Trap: foreign keys and deadlocks</strong>
+Inserting a child row takes a <code>FOR KEY SHARE</code> lock on the parent. Two transactions that update the parent and insert children in opposite orders can deadlock without any <code>FOR UPDATE</code> in your code.
+Look at <code>pg_locks</code> and the deadlock message when it happens; it lists both queries.</div>
+
+<h2>7. Five application patterns</h2>
+<h3>Pattern 1: lock, check, write (pessimistic)</h3>
+<p>In one transaction: <code>SELECT ... FOR UPDATE</code> the account, check the balance in code, update, commit. Simple mental model; the lock lasts for the whole transaction, so keep it short.</p>
+<h3>Pattern 2: conditional update (no explicit lock)</h3>
+<p>One statement with the check in its <code>WHERE</code>. 1 row affected = done; 0 = missing or condition failed. Usually the fastest and the hardest to get wrong.</p>
+<h3>Pattern 3: optimistic version for form workflows</h3>
+<p>The page loads data plus version; the save sends the version; a mismatch shows "changed by someone else, review the diff". This is kata 3.</p>
+<h3>Pattern 4: a job queue with SKIP LOCKED</h3>
+<p>A worker claims the next pending job in one statement (select with <code>FOR UPDATE SKIP LOCKED LIMIT 1</code>, update status, return the row). Process outside the transaction; mark done in a second short transaction. Needs a plan for the
+worker that dies after claiming (see kata 5). Many workers, no coordination service.</p>
+<h3>Pattern 5: idempotency keys</h3>
+<p>A client may send the same request twice (timeout, retry, double click). It adds an <code>Idempotency-Key</code>; the server records the key, and a second request with the same key returns the stored result instead of repeating the
+side effect. The record is created with <code>INSERT ... ON CONFLICT DO NOTHING RETURNING</code>: the unique key makes "who is first" a database decision. This is kata 4.</p>
+
+<h2>8. Retrying correctly</h2>
+<ul>
+  <li>Retry the <strong>whole transaction</strong> from the start, never a single statement inside it; the transaction is already aborted.</li>
+  <li>Retry only errors that are transient: <code>40001</code> serialization failure, <code>40P01</code> deadlock, optimistic-lock conflicts when the operation is safe to repeat, lock timeouts. Never retry constraint violations or validation errors.</li>
+  <li>Cap the attempts (3 to 5), add exponential backoff and <em>jitter</em> (a random component), otherwise all losers retry in lockstep and collide again.</li>
+  <li>Make the operation <strong>idempotent</strong> or guard it with an idempotency key; otherwise a retry after an ambiguous failure (the commit succeeded but the response was lost) duplicates the effect.</li>
+  <li>Do not put external side effects (sending e-mail, calling a portal) inside a transaction that may be retried. Use an outbox: write the intent in the same transaction, deliver it afterwards.</li>
+</ul>
+
+<h2>9. The Java and Spring side</h2>
+<table>
+  <tr><th>Situation</th><th>What you see</th></tr>
+  <tr><td>Optimistic version conflict (JPA <code>@Version</code>)</td><td><code>ObjectOptimisticLockingFailureException</code> (a <code>OptimisticLockingFailureException</code>)</td></tr>
+  <tr><td>Deadlock victim</td><td><code>DeadlockLoserDataAccessException</code> (a <code>PessimisticLockingFailureException</code>)</td></tr>
+  <tr><td>Could not get a lock (<code>NOWAIT</code>, <code>lock_timeout</code>)</td><td><code>CannotAcquireLockException</code> / <code>PessimisticLockingFailureException</code></td></tr>
+  <tr><td>Serialization failure (<code>40001</code>)</td><td><code>CannotSerializeTransactionException</code></td></tr>
+  <tr><td>Unique violation (the idempotency race, duplicate e-mail)</td><td><code>DuplicateKeyException</code> / <code>DataIntegrityViolationException</code></td></tr>
+</table>
+<ul>
+  <li>In hexagonal terms: translate these in the persistence adapter into domain-level exceptions (<code>CandidateVersionMismatchException</code>) so the application layer and the controller never see Spring or JPA types.</li>
+  <li>Where is the retry? It must be <em>outside</em> the <code>@Transactional</code> boundary, otherwise it retries inside an already aborted transaction. A small retry helper around the use-case call, or Spring's retry support applied to a non-transactional facade, both work.</li>
+  <li>JPA lock modes: <code>LockModeType.PESSIMISTIC_WRITE</code> maps to <code>FOR UPDATE</code>, <code>PESSIMISTIC_READ</code> to <code>FOR SHARE</code>, <code>OPTIMISTIC</code>/<code>OPTIMISTIC_FORCE_INCREMENT</code> to version checks; the hint <code>jakarta.persistence.lock.timeout</code> with <code>-2</code> means skip locked.</li>
+  <li>Test concurrency with real threads and a latch or barrier that releases them at the same moment, repeated many times. A concurrency test that passes once proves nothing.</li>
+</ul>
+
+<h2>10. Not implemented in the katas, worth knowing</h2>
+<ul>
+  <li><strong>Distributed locks</strong> (Redis, ZooKeeper, a lock library such as ShedLock for scheduled jobs). Convenient and easy to get subtly wrong (expiry, clock skew, fencing tokens). A database row or advisory lock is often enough.</li>
+  <li><strong>Two-phase commit / XA</strong> across systems; the reason many designs prefer the outbox pattern and eventual consistency.</li>
+  <li><strong>Exclusion constraints</strong> (<code>EXCLUDE USING GIST</code>) for non-overlapping ranges: the cleanest fix for double-booking.</li>
+  <li><strong>Serializable with retry</strong> as a blanket policy for a whole service; simpler reasoning, measurable cost.</li>
+  <li><strong>Compare-and-set in Java</strong> (CAS, <code>AtomicReference</code>): the same idea inside one JVM (theory part III of the course). It does not help across instances.</li>
+</ul>
+
+<h2>11. Check yourself</h2>
+<ol>
+  <li>What does <code>SELECT ... FOR UPDATE</code> do and what does it not block?</li>
+  <li><code>FOR UPDATE</code> vs <code>FOR SHARE</code> vs <code>FOR NO KEY UPDATE</code>.</li>
+  <li>What is <code>SKIP LOCKED</code> for, and why must you not use it for "give me all rows"?</li>
+  <li>What is an advisory lock and when is it sensible? Why are session-level advisory locks risky with a connection pool?</li>
+  <li>Pessimistic vs optimistic: how do you choose?</li>
+  <li>How does the <code>version</code> column work, and why can the check not be a separate <code>SELECT</code>?</li>
+  <li>Why is the 412/428 pair a better fit than a plain 409 for <code>If-Match</code>? What is the argument for 409?</li>
+  <li>What is a deadlock, how does PostgreSQL find it, and how do you avoid it by lock ordering?</li>
+  <li>Which SQLSTATEs should the application retry? Where in the code does the retry live and why?</li>
+  <li>How does an idempotency key with <code>ON CONFLICT</code> make "exactly one winner" a database decision?</li>
+</ol>
+</main>
+</body>
+</html>

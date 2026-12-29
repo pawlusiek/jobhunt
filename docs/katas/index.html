@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobHunt katas - indexes, concurrency, sharding</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>JobHunt katas</h1>
+<p>Hand-written practice for the topics of an interview-preparation course on indexes, concurrency and isolation, concurrency in Java, and sharding.
+Each kata is a real piece of JobHunt, comes with a technical description of the problem, a proposed solution (no finished code), several
+implementation variants to write and compare, and the specs to write first. The theory pages are written to be read before the kata they belong to.
+Open the files in a browser; they are self-contained apart from <code>style.css</code>.</p>
+
+<div class="callout"><strong>How to work through a kata</strong>
+1. Read the theory page(s). 2. Read the kata end to end. 3. Write the specs for the target behaviour (they should fail). 4. Implement the first variant until green.
+5. Implement the other variants behind the same port and run the same specs. 6. Measure, fill in the comparison table, write the PR description with the design decisions.
+Per <code>CLAUDE.md</code>: one issue, one PR, a branch named <code>feat/&lt;issue&gt;-&lt;short-description&gt;</code>, <code>./mvnw verify</code> green before the push.</div>
+
+<h2>Theory</h2>
+<div class="cards">
+  <div class="card"><h3><a href="t1-indexes.html">Theory 1: indexes, EXPLAIN, pagination</a></h3><p>B-tree, reading plans, scan types, selectivity and statistics, composite / partial / covering / expression indexes, GIN, GiST, BRIN, anti-patterns, maintenance.</p><span class="tag">for kata 1</span><span class="tag">kata 5 (partial index)</span></div>
+  <div class="card"><h3><a href="t2-transactions-isolation-mvcc.html">Theory 2: transactions, isolation, MVCC</a></h3><p>ACID and the WAL, the five anomalies with timelines, the real PostgreSQL isolation levels, MVCC row versions, vacuum and long transactions, a menu of ways to protect an invariant.</p><span class="tag">for katas 3, 4, 5</span></div>
+  <div class="card"><h3><a href="t3-locks-deadlocks-patterns.html">Theory 3: locks, optimistic vs pessimistic, deadlocks, patterns</a></h3><p>Row and table locks, NOWAIT / SKIP LOCKED / advisory locks, optimistic locking and ETag, deadlocks and lock ordering, five application patterns, retry rules, Spring exception mapping.</p><span class="tag">for katas 3, 4, 5</span></div>
+</div>
+
+<h2>Katas</h2>
+<table>
+  <tr><th>#</th><th>Kata</th><th>Module</th><th>Issue</th><th>Variants</th><th>Estimate</th></tr>
+  <tr><td>1</td><td><a href="01-keyset-pagination.html">Keyset pagination and an index that serves it</a></td><td>profile</td><td><a href="https://github.com/pawlusiek/jobhunt/issues/6">#6</a></td><td>A-G (offset, keyset, expanded OR, JPA/native/JdbcClient, covering, backward cursor, second sort order)</td><td>2 d</td></tr>
+  <tr><td>3</td><td><a href="03-optimistic-locking.html">Optimistic locking for PATCH</a></td><td>profile</td><td><a href="https://github.com/pawlusiek/jobhunt/issues/3">#3</a></td><td>A-F (@Version, explicit UPDATE, timestamp/hash token, FOR UPDATE, FOR NO KEY UPDATE, retry/merge)</td><td>2 d</td></tr>
+  <tr><td>4</td><td><a href="04-idempotency-keys.html">Idempotency keys</a></td><td>profile</td><td>to open</td><td>A-G (one transaction, advisory lock, natural idempotency, two transactions, no stored body, in-memory, serializable)</td><td>2-3 d</td></tr>
+  <tr><td>5</td><td><a href="05-skip-locked-queue.html">A job queue with SKIP LOCKED</a></td><td>alerts</td><td>to open</td><td>A-I (naive, FOR UPDATE, SKIP LOCKED + lease, lock held during work, batch, leader, per-key order, LISTEN/NOTIFY, reaper)</td><td>3 d</td></tr>
+</table>
+<p>Kata numbers follow the plan of the course topics: 2 (search with GIN and partial indexes), 6 (anomalies and deadlocks), 7 (parallel import in Java),
+8 and 9 (partitioning and a sharding simulation) are planned for later. Kata 2 of the roadmap (offers domain) is issue
+<a href="https://github.com/pawlusiek/jobhunt/issues/4">#4</a> and is separate from this numbering.</p>
+
+<h2>Order that makes sense</h2>
+<ol>
+  <li>Theory 1, then kata 1. It gives you the tools (<code>EXPLAIN</code>, composite indexes) that every other kata needs.</li>
+  <li>Theory 2 and 3, then kata 3 (the smallest concurrency problem: one row, two writers).</li>
+  <li>Kata 4 (a race between identical requests, resolved by a unique index).</li>
+  <li>Kata 5 (many workers on many rows; combines locks, indexes and failure handling).</li>
+</ol>
+
+<h2>Conventions</h2>
+<ul>
+  <li>All tests are Spock specifications (<code>*Spec</code> unit, <code>*IT</code> integration with Testcontainers); production code is Java.</li>
+  <li>A new index needs a justification in the PR (<code>CLAUDE.md</code>). A new migration is <code>V&lt;n&gt;__&lt;description&gt;.sql</code>; take the next free number when you merge.</li>
+  <li>Measurements go to <code>docs/perf/</code>. Do not commit generated data.</li>
+  <li>The pages are original explanations written for this project; they follow the topic order of the course but do not copy it.</li>
+</ul>
+</main>
+</body>
+</html>

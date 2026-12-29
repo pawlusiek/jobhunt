@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kata 1 - Keyset pagination and an index that serves it</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / 1</p>
+<h1>Kata 1 - Keyset pagination and an index that serves it</h1>
+<p>Page through 100&nbsp;000 candidates without the cost growing with the page number, and prove it with
+<code>EXPLAIN (ANALYZE, BUFFERS)</code>.</p>
+
+<div class="meta">
+  <div><b>Area</b>Indexes</div>
+  <div><b>Module</b><code>profile</code></div>
+  <div><b>Issue</b><a href="https://github.com/pawlusiek/jobhunt/issues/6">#6</a></div>
+  <div><b>Branch</b><code>feat/6-candidates-keyset</code></div>
+  <div><b>Estimate</b>2 d</div>
+  <div><b>Course</b>part I (B-tree, EXPLAIN, composite indexes, pagination)</div>
+</div>
+
+<div class="callout ok"><strong>Read first</strong>
+<a href="t1-indexes.html">Theory: indexes, EXPLAIN and pagination</a> (sections 1-9). The kata assumes you know how a B-tree is
+searched, what a composite index can and cannot serve, and how to read a plan.</div>
+
+<h2>1. The problem</h2>
+<p><code>GET /api/v1/candidates</code> has to return a list. The obvious version is
+<code>ORDER BY created_at DESC LIMIT 20 OFFSET n</code>. It works, and it is the first thing that stops working
+when the table grows. There are two separate defects, and a good kata solution has to fix both.</p>
+
+<h3>1.1 Cost grows with the page number</h3>
+<p><code>OFFSET n</code> does not jump to row <em>n</em>. The database produces the rows in order, counts them and throws
+the first <em>n</em> away. Page 1 reads about 20 rows, page 5&nbsp;000 reads about 100&nbsp;000 rows to return the same
+20. An index on <code>created_at</code> removes the sort, but not the counting: the scan still has to walk past every
+discarded entry.</p>
+
+<figure>
+<svg viewBox="0 0 820 250" role="img" aria-label="Offset reads and discards rows, keyset seeks straight to the position">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <text x="10" y="22" class="b">OFFSET 100000 LIMIT 20</text>
+  <rect x="10" y="34" width="640" height="34" class="bad"/>
+  <rect x="650" y="34" width="60" height="34" class="good"/>
+  <text x="20" y="56">read and discard 100 000 index entries (and fetch their heap rows when the plan needs them)</text>
+  <text x="660" y="56">20</text>
+  <text x="720" y="56" class="m">returned</text>
+  <text x="10" y="112" class="b">WHERE (created_at, id) &lt; (:t, :id) ORDER BY ... LIMIT 20</text>
+  <rect x="10" y="124" width="640" height="34" class="box"/>
+  <rect x="650" y="124" width="60" height="34" class="good"/>
+  <path d="M520 190 L650 162" class="ar"/>
+  <text x="300" y="196">one descent of the B-tree (about 3-4 page reads), then read 20 neighbours</text>
+  <text x="660" y="146">20</text>
+  <text x="10" y="236" class="m">Cost of keyset = depth of the tree + page size, whichever page you ask for.</text>
+</svg>
+<figcaption>Figure 1. Where the time goes. The red part is pure waste and grows linearly with the page number.</figcaption>
+</figure>
+
+<h3>1.2 The list is unstable while it is read</h3>
+<p>Offsets count positions, not rows. If a candidate registers between the request for page 1 and the request for
+page 2, every row shifts by one: the last row of page 1 reappears as the first row of page 2 (a duplicate). Deleting
+has the opposite effect: a row is skipped. A client that walks all pages (an export, an infinite scroll) silently gets
+a wrong list.</p>
+
+<figure>
+<svg viewBox="0 0 820 190" role="img" aria-label="An insert between two page requests shifts rows and causes a duplicate">
+  <text x="10" y="20" class="b">Page 1 (size 3)</text>
+  <g transform="translate(10,28)"><rect width="70" height="32" class="box"/><text x="22" y="21">C9</text><rect x="75" width="70" height="32" class="box"/><text x="97" y="21">C8</text><rect x="150" width="70" height="32" class="box"/><text x="172" y="21">C7</text></g>
+  <text x="260" y="50" class="m">... then C10 registers; the list is now C10, C9, C8, C7, C6, C5 ...</text>
+  <text x="10" y="100" class="b">Page 2 (OFFSET 3)</text>
+  <g transform="translate(10,108)"><rect width="70" height="32" class="bad"/><text x="22" y="21">C7</text><rect x="75" width="70" height="32" class="box"/><text x="97" y="21">C6</text><rect x="150" width="70" height="32" class="box"/><text x="172" y="21">C5</text></g>
+  <text x="260" y="130">C7 is returned twice. With a delete instead of an insert, a row would be skipped.</text>
+  <text x="10" y="176" class="m">A cursor says "after this row", not "after N rows", so concurrent writes cannot shift it.</text>
+</svg>
+<figcaption>Figure 2. Offset pagination under concurrent inserts.</figcaption>
+</figure>
+
+<h2>2. Proposed solution</h2>
+
+<h3>2.1 The contract</h3>
+<p>The contract is already decided in the issue: <code>GET /api/v1/candidates?size=20&amp;after=&lt;cursor&gt;</code>
+returns <code>{ "items": [...], "nextCursor": "..." | null }</code>. The cursor is opaque to the client. Internally it
+carries the sort key of the last row returned.</p>
+
+<h3>2.2 Total order: sort key plus a tie-breaker</h3>
+<p><code>created_at</code> alone is not unique (bulk imports, two registrations in the same microsecond). With ties,
+"after this row" is ambiguous and rows are skipped or repeated. Add <code>id</code> as a tie-breaker, so the order is
+<code>created_at DESC, id DESC</code> and the position is the pair <code>(created_at, id)</code>.</p>
+
+<h3>2.3 The query shape</h3>
+<ul>
+  <li>Filter with a <strong>row-value comparison</strong>: <code>(created_at, id) &lt; (:t, :id)</code>. It means "strictly
+      before this pair in the sort order" and, importantly, the planner can turn it into an index range condition. The
+      hand-expanded form <code>created_at &lt; :t OR (created_at = :t AND id &lt; :id)</code> is correct but often is not
+      used as a single range, so check the plan.</li>
+  <li>The first page has no filter at all.</li>
+  <li>Ask the database for <code>size + 1</code> rows. If you got the extra row, there is a next page and the cursor is
+      built from the last row you actually return; if not, <code>nextCursor</code> is <code>null</code>. This avoids a
+      <code>COUNT(*)</code> and the classic "last page is empty" request.</li>
+</ul>
+
+<h3>2.4 The index</h3>
+<p>One composite B-tree index whose column order and directions match the <code>ORDER BY</code>:
+<code>(created_at DESC, id DESC)</code>. Then the database reads the index leaf level in order, starts at the position
+found by the descent, and stops after <code>size + 1</code> entries: no Sort node, no scan of discarded entries.
+Create it in a new Flyway migration (never edit <code>V1</code>) and justify it in the PR, as <code>CLAUDE.md</code>
+requires. Decide and write down whether the index also makes a cheaper plan possible if you widen it with
+<code>INCLUDE</code> columns (course chapter on covering indexes), and why you do or do not.</p>
+
+<h3>2.5 The cursor</h3>
+<p>Encode the pair into a URL-safe Base64 string and decode it at the web adapter. Validate it strictly: garbage, a
+wrong number of parts, an unparseable timestamp or UUID all end as <code>400</code> with the problem type
+<code>urn:problem-type:malformed-request</code> (or a new, more specific type if you prefer; name it in the PR).
+Keep the cursor type in the application layer without any Spring <code>Pageable</code> in the ports: convert at the
+adapter boundary.</p>
+
+<div class="callout trap"><strong>Trap: timestamp precision</strong>
+<code>createdAt</code> is an <code>Instant</code> from the injected <code>Clock</code> and can carry nanoseconds;
+PostgreSQL <code>timestamptz</code> stores microseconds. If the cursor carries the nanosecond value, the comparison
+<code>(created_at, id) &lt; (:t, :id)</code> never matches the stored row exactly and a row at the page boundary can be
+repeated or skipped. Decide where the value is truncated (when the candidate is created is the cleanest answer) and
+write a spec that would catch it.</div>
+
+<div class="callout trap"><strong>Trap: the cursor must not be trusted</strong>
+It is user input. It must never be concatenated into SQL, and a cursor from a different sort order must not be
+accepted as if it were valid.</div>
+
+<h2>3. Implement it several ways</h2>
+<p>You learn most from writing the same thing differently and comparing. Hide the pagination behind one out port and put
+each variant in its own adapter class (or a switch in one test fixture), so that the <strong>same specs and the same
+measurements</strong> run against every variant. Do them in this order; the first two are the required ones.</p>
+<table>
+  <tr><th>#</th><th>Variant</th><th>What you learn</th></tr>
+  <tr><td>A</td><td><code>OFFSET</code> baseline, no index</td><td>The "before" numbers and the Sort node. Keep it as a test-only adapter.</td></tr>
+  <tr><td>B</td><td>Keyset with a row-value comparison and the composite index</td><td>The reference solution; index range condition in the plan.</td></tr>
+  <tr><td>C</td><td>Keyset with the expanded condition <code>a &lt; x OR (a = x AND b &lt; y)</code></td><td>Whether your PostgreSQL version turns it into the same index range. Compare buffers with B.</td></tr>
+  <tr><td>D</td><td>The same query once as a Spring Data derived / JPQL method, once as a native query, once with <code>JdbcClient</code></td><td>What each costs in code and in mapping; whether row-value comparison is even expressible in JPQL (it often is not, which is a real argument for native SQL here).</td></tr>
+  <tr><td>E</td><td>Covering index: add <code>INCLUDE (...)</code> with the columns the list actually returns</td><td>Index Only Scan, <code>Heap Fetches</code>, the dependence on the visibility map and <code>VACUUM</code>. Measure the price: a bigger index and slower writes.</td></tr>
+  <tr><td>F</td><td>Previous page (a backward cursor): reverse the comparison and the sort, then reverse the result in memory</td><td>Why keyset needs the index to be readable in both directions.</td></tr>
+  <tr><td>G</td><td>Optional: sort by another column (for example <code>full_name</code>) with its own index</td><td>One index per sort order; why "sort by anything" is expensive.</td></tr>
+</table>
+<p>Write one comparison table at the end of <code>docs/perf/keyset-pagination.md</code>: variant, plan, buffers, time, lines of
+code, and one sentence on when you would pick it.</p>
+
+<h2>4. Measure it</h2>
+<p>The point of the kata is the numbers, not the code. Put them in <code>docs/perf/keyset-pagination.md</code>.</p>
+<ol>
+  <li><strong>Data.</strong> Generate 100&nbsp;000 candidates with a single <code>INSERT ... SELECT</code> over
+      <code>generate_series</code> (seconds, not minutes) in a throw-away script or a Spock fixture; do not commit the
+      data. Spread <code>created_at</code> over a few months and include some deliberate duplicates of
+      <code>created_at</code> to exercise the tie-breaker. Run <code>ANALYZE candidate</code> afterwards, otherwise the
+      planner works with stale statistics (course chapter on statistics).</li>
+  <li><strong>Before.</strong> The offset query, <strong>without</strong> the new index, for page 1 and page 5&nbsp;000.
+      Expect a Sort or a sequential scan.</li>
+  <li><strong>Offset with the index.</strong> Same query, index present. Show that page 5&nbsp;000 is still slow.</li>
+  <li><strong>After.</strong> The keyset query with the index, page 1 and the page that starts at the same position as
+      offset 100&nbsp;000. Expect an Index Scan with an Index Cond on both columns, no Sort node, and a runtime that is
+      roughly the same for both pages.</li>
+</ol>
+<table>
+  <tr><th>Run</th><th>Plan node(s)</th><th>Execution time</th><th>Buffers hit/read</th><th>Rows removed</th></tr>
+  <tr><td>offset, no index, page 1</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+  <tr><td>offset, no index, page 5000</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+  <tr><td>offset, with index, page 5000</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+  <tr><td>keyset, with index, page 1</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+  <tr><td>keyset, with index, deep page</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+</table>
+<p>Read the plans with <code>BUFFERS</code>: the number of buffers touched is a more stable measure than milliseconds on a
+laptop. Also try one plan with <code>enable_seqscan = off</code> to see what the planner rejected, and note why it
+preferred the other plan.</p>
+
+<h2>5. Specs to write</h2>
+<ul class="check">
+  <li>Walking every page with <code>size = 7</code> returns all candidates exactly once, in <code>createdAt</code> desc,
+      <code>id</code> desc order (data-driven over several page sizes, including 1 and a size larger than the table).</li>
+  <li>Stability: insert a new candidate between the request for page 1 and page 2; nothing is duplicated or skipped.</li>
+  <li>Ties: several candidates with the same <code>created_at</code> straddling a page boundary are all returned once.</li>
+  <li>The last page has <code>nextCursor = null</code>; an empty table returns <code>items = []</code> and <code>null</code>;
+      a table size that is an exact multiple of the page size does not produce an empty extra page.</li>
+  <li>Invalid cursor, <code>size = 0</code>, negative size, and size above a maximum (pick one, e.g. 100) all give
+      <code>400</code> with a problem <code>type</code>.</li>
+  <li>Unit spec for the cursor codec: round trip, tampered input (data-driven <code>where:</code> table).</li>
+  <li>Integration spec (<code>*IT</code>, Testcontainers) that asserts the plan uses the index, e.g. by running
+      <code>EXPLAIN</code> and checking for an Index Scan and no Sort. Keep it tolerant: small tables may choose a
+      sequential scan, so seed enough rows and run <code>ANALYZE</code>.</li>
+</ul>
+<p>Postman: <em>List candidates - first page</em> and <em>next page</em> (reads <code>nextCursor</code> from the previous
+response), plus one error request for a malformed cursor. Assert the problem <code>type</code>.</p>
+
+<h2>6. Definition of done</h2>
+<ul class="check">
+  <li>Endpoint, port with a cursor type, persistence adapter, Flyway migration with the new index.</li>
+  <li><code>docs/perf/keyset-pagination.md</code> filled in, with the plans pasted and one paragraph of interpretation.</li>
+  <li>The PR description names the index and the access path it serves, and answers: why is <code>OFFSET</code> not
+      acceptable here, and what does keyset <em>not</em> give you (jump to page N, total count)?</li>
+  <li><code>./mvnw verify</code> is green, including <code>ArchitectureSpec</code>.</li>
+</ul>
+
+<div class="callout"><strong>Out of scope</strong>
+Filtering and search (they need other indexes, see the offers search block in the roadmap), skills on the list (issue #5,
+the N+1 kata), total counts, a "jump to page" UI.</div>
+
+<div class="callout ok"><strong>Questions to be able to answer afterwards</strong>
+Why does <code>(a, b)</code> serve <code>ORDER BY a DESC, b DESC</code> but not <code>ORDER BY a DESC, b ASC</code>? What
+happens to the plan when you sort by a column that is not the first column of the index? When would the planner
+rightly ignore your index on a small table?</div>
+</main>
+</body>
+</html>

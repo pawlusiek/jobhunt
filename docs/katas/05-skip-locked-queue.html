@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kata 5 - A job queue in PostgreSQL with SKIP LOCKED</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / 5</p>
+<h1>Kata 5 - A job queue in PostgreSQL with <code>FOR UPDATE SKIP LOCKED</code></h1>
+<p>Several workers take alert jobs from one table. No job may be processed twice, none may be lost, a crashed worker must not strand its job, and workers must not wait for each other.</p>
+
+<div class="meta">
+  <div><b>Area</b>Concurrency in the database, indexes</div>
+  <div><b>Module</b><code>alerts</code> (persistence adapter and a worker component)</div>
+  <div><b>Issue</b>to be opened (suggested title: "[alerts] Job queue with SKIP LOCKED - kata")</div>
+  <div><b>Branch</b><code>feat/&lt;issue&gt;-alert-job-queue</code></div>
+  <div><b>Estimate</b>3 d</div>
+  <div><b>Course</b>part II (row locks, <code>SKIP LOCKED</code>, partial indexes); part III for the workers</div>
+</div>
+
+<div class="callout ok"><strong>Read first</strong>
+<a href="t3-locks-deadlocks-patterns.html">Theory 3</a> (sections 1, 3, 7 and 8), the partial-index part of <a href="t1-indexes.html">theory 1</a> (section 9), and the theory in section 1 below.</div>
+
+<h2>1. Theory: queues in a database</h2>
+<p>JobHunt will send alerts ("a new offer matches your saved search"). The work is: a producer writes <em>jobs</em>, several workers (threads now, pods later) process them. Before reaching for a broker such as Kafka or RabbitMQ, note that a table is a perfectly good
+queue for modest volume, and it comes with something brokers do not: the job is written in the same transaction as the business change that caused it. The roadmap's transactional outbox is this idea.</p>
+
+<h3>1.1 The naive attempts and why they fail</h3>
+<figure>
+<svg viewBox="0 0 820 300" role="img" aria-label="Two workers: naive select then update, plain FOR UPDATE, and SKIP LOCKED">
+  <text x="10" y="20" class="b">1. SELECT the next PENDING job, then UPDATE it</text>
+  <rect x="10" y="28" width="260" height="22" class="box"/><text x="16" y="44">W1: select job 7</text><rect x="10" y="54" width="260" height="22" class="box"/><text x="16" y="70">W2: select job 7 (same!)</text>
+  <rect x="280" y="28" width="300" height="48" class="bad"/><text x="290" y="48" class="b">both process job 7</text><text x="290" y="66" class="m">check-then-act gap: duplicate alert</text>
+  <text x="10" y="112" class="b">2. SELECT ... FOR UPDATE (without SKIP LOCKED)</text>
+  <rect x="10" y="120" width="260" height="22" class="good"/><text x="16" y="136">W1: locks job 7</text><rect x="10" y="146" width="260" height="22" class="hot"/><text x="16" y="162">W2: waits for job 7 ...</text>
+  <rect x="280" y="120" width="300" height="48" class="hot"/><text x="290" y="140" class="b">correct, but serial</text><text x="290" y="158" class="m">every worker queues on the same head row</text>
+  <text x="10" y="204" class="b">3. SELECT ... FOR UPDATE SKIP LOCKED</text>
+  <rect x="10" y="212" width="260" height="22" class="good"/><text x="16" y="228">W1: locks job 7</text><rect x="10" y="238" width="260" height="22" class="good"/><text x="16" y="254">W2: skips 7, locks job 8</text>
+  <rect x="280" y="212" width="300" height="48" class="good"/><text x="290" y="232" class="b">correct and parallel</text><text x="290" y="250" class="m">each worker gets different rows, nobody waits</text>
+  <text x="10" y="290" class="m">The price of 3: no strict ordering guarantee, and the set a worker sees is "whatever nobody holds right now".</text>
+</svg>
+<figcaption>Figure 1. Three ways to take the next job. Only the last is both safe and parallel.</figcaption>
+</figure>
+
+<h3>1.2 The job lifecycle</h3>
+<figure>
+<svg viewBox="0 0 820 220" role="img" aria-label="Job states and transitions">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <rect x="10" y="70" width="120" height="40" class="box"/><text x="30" y="95">PENDING</text>
+  <rect x="230" y="70" width="140" height="40" class="hot"/><text x="245" y="95">PROCESSING</text>
+  <rect x="470" y="20" width="110" height="40" class="good"/><text x="500" y="45">DONE</text>
+  <rect x="470" y="120" width="130" height="40" class="bad"/><text x="490" y="145">FAILED / DEAD</text>
+  <path d="M130 90 L228 90" class="ar"/><text x="136" y="82" class="m">claim</text>
+  <path d="M370 80 L468 48" class="ar"/><text x="395" y="56" class="m">success</text>
+  <path d="M370 100 L468 132" class="ar x"/><text x="385" y="132" class="m">error</text>
+  <path d="M530 162 Q300 215 70 112" class="ar"/><text x="260" y="206" class="m">retry later with backoff (attempts &lt; max), otherwise stay DEAD for a human</text>
+  <path d="M300 68 Q190 20 90 68" class="ar x"/><text x="130" y="24" class="m">lease expired (worker died): back to PENDING</text>
+</svg>
+<figcaption>Figure 2. Five states and four transitions are the whole design. Every transition must be one atomic statement.</figcaption>
+</figure>
+
+<h3>1.3 The worker that dies</h3>
+<p>If a worker claims a job and then crashes, nobody will ever finish it unless the claim <em>expires</em>. Two standard mechanisms:</p>
+<ul>
+  <li><strong>Lease (visibility timeout):</strong> claiming sets <code>locked_until = now + N seconds</code>. A job in <code>PROCESSING</code> whose lease has passed is treated as claimable again. The worker must finish within the lease, or extend it.</li>
+  <li><strong>Hold the row lock for the whole processing</strong> (no <code>PROCESSING</code> state): if the worker dies, its connection dies and PostgreSQL releases the lock automatically. Simple, but the transaction lasts as long as the work (theory 2: long transactions) and ties up a connection.</li>
+</ul>
+<figure>
+<svg viewBox="0 0 820 190" role="img" aria-label="Lease timeline with a crashed worker">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <line x1="20" y1="100" x2="800" y2="100" class="ln"/>
+  <rect x="60" y="60" width="330" height="26" class="hot"/><text x="70" y="78">W1 claims job 7, lease until t=30s</text>
+  <text x="250" y="130" class="b" fill="var(--bad)">W1 crashes at t=10s</text>
+  <path d="M250 120 L250 102" class="ar x"/>
+  <rect x="390" y="104" width="410" height="26" class="box"/><text x="400" y="122">job still PROCESSING but the lease has passed: claimable</text>
+  <rect x="460" y="140" width="330" height="26" class="good"/><text x="470" y="158">W2 claims job 7 (attempts = 2), finishes</text>
+  <text x="20" y="30" class="m">Consequence: processing is at-least-once. A job can run twice (slow worker, expired lease), so the effect (sending the alert) must itself be idempotent.</text>
+</svg>
+<figcaption>Figure 3. A lease turns "worker died" into "job reappears".</figcaption>
+</figure>
+<div class="callout rule"><strong>The semantics you must name</strong>
+A queue cannot give "exactly once" across a crash. You choose <em>at-least-once</em> (retry; the consumer must be idempotent) or <em>at-most-once</em> (no retry; jobs can be lost). For alerts, at-least-once plus an idempotent send (a unique key per alert, as in
+<a href="04-idempotency-keys.html">kata 4</a>) is the usual answer. Write down which one you chose and where the idempotency lives.</div>
+
+<h3>1.4 The index for the queue</h3>
+<p>The claim query is "the oldest few rows with status PENDING that are due". With millions of finished rows, a full index on <code>status</code> is huge and the planner scans history. A <strong>partial index</strong> on the pending rows only, ordered by due time, stays tiny
+(rows leave it when they complete) and serves the claim directly. Check with <code>EXPLAIN</code> that there is no <code>Sort</code> and that the index condition matches your <code>WHERE</code>.</p>
+<p>Also think about <code>UPDATE</code> churn: each state change creates a new row version (theory 2, MVCC); a queue table is a classic <em>bloat</em> machine. Autovacuum settings for this table, and a retention job that deletes old <code>DONE</code> rows, are part of the design.</p>
+
+<h2>2. The solution to implement</h2>
+<h3>2.1 Table</h3>
+<p>One table for dispatch jobs: id, a business key that makes the effect idempotent (for example candidate id + offer id with a unique constraint), status, attempt count, due time (<code>run_at</code>), lease expiry (<code>locked_until</code>), last error text, timestamps. Choose types and nullability
+carefully; write the migration, the partial index and a one-line justification for each index in the PR.</p>
+<h3>2.2 Claim in one statement</h3>
+<p>A single SQL statement that selects the next due rows <code>FOR UPDATE SKIP LOCKED</code> (with <code>ORDER BY run_at, id</code> and <code>LIMIT</code>), updates them to <code>PROCESSING</code> with a new lease and an incremented attempt counter, and <code>RETURNING</code>s them. Select
+and update in one round trip means the lock is held for microseconds, not for the whole processing. Rows whose lease has expired count as claimable too: that is the same statement with a wider <code>WHERE</code>, and it must still be served by an index.</p>
+<h3>2.3 Process outside the transaction</h3>
+<p>The worker sends the alert (a fake sender that records calls, in this kata), then completes the job in a <em>second</em> short transaction: <code>PROCESSING -&gt; DONE</code> only if the lease is still ours (<code>WHERE id = ? AND status = 'PROCESSING' AND locked_until = ?</code> or a claim token). On failure:
+attempts left means back to <code>PENDING</code> with <code>run_at</code> pushed out by exponential backoff plus jitter; no attempts left means <code>DEAD</code>.</p>
+<h3>2.4 Workers</h3>
+<p>A small component that polls with a delay when the queue is empty, and a configurable number of worker threads (a bounded <code>ExecutorService</code>; virtual threads are a variant, see course part III). Shut down gracefully: stop claiming, let in-flight jobs finish
+(this is issue #14's graceful shutdown applied to a loop). Time comes from the injected <code>Clock</code>.</p>
+
+<div class="callout trap"><strong>Trap: <code>LIMIT</code> with <code>ORDER BY</code> and <code>SKIP LOCKED</code> in a subquery</strong>
+The usual form is <code>UPDATE jobs SET ... WHERE id IN (SELECT id FROM jobs WHERE ... ORDER BY ... LIMIT n FOR UPDATE SKIP LOCKED) RETURNING *</code>. Without the lock inside the subquery two workers can pick the same ids; without <code>ORDER BY</code> you get arbitrary rows. Also: <code>RETURNING</code>
+does not guarantee the rows come back in the order you selected them.</div>
+<div class="callout trap"><strong>Trap: the lease and the clock</strong>
+If the lease is computed with the application clock on one pod and compared with the database clock on another, skew breaks it. Pick one source for both (the database <code>now()</code> in the claim statement, or always the application <code>Clock</code>) and say why. Tests need a controllable clock, which argues for passing the time in as a parameter.</div>
+<div class="callout trap"><strong>Trap: ordering is approximate</strong>
+With several workers and <code>SKIP LOCKED</code> there is no global FIFO: job 8 can finish before job 7. If order per key matters (alerts for the same candidate in order), you need a per-key mechanism (one worker per key via an advisory lock or a partition by key), not a global one.</div>
+
+<h2>3. Implement it several ways</h2>
+<p>Put the claim behind one out port so the same worker and the same specs run against every strategy. A, B and C are the required comparison; they teach more than the rest together.</p>
+<table>
+  <tr><th>#</th><th>Variant</th><th>What you learn</th></tr>
+  <tr><td>A</td><td>Naive: <code>SELECT</code> the first pending row, then <code>UPDATE</code> it</td><td>Write the "no job processed twice" spec first and watch it <strong>fail</strong> with 4 workers. This is the bug the whole kata is about.</td></tr>
+  <tr><td>B</td><td><code>FOR UPDATE</code> without <code>SKIP LOCKED</code></td><td>Correct but serial. Measure throughput with 1, 2, 4, 8 workers: it does not scale. Look at the waiting sessions in <code>pg_stat_activity</code> / <code>pg_locks</code>.</td></tr>
+  <tr><td>C</td><td>Claim-and-mark in one statement with <code>SKIP LOCKED</code> and a lease</td><td>The reference solution; throughput grows with workers.</td></tr>
+  <tr><td>D</td><td>Hold the row lock during processing (one long transaction, no <code>PROCESSING</code> state, no lease)</td><td>Crash handling is free (the connection dies), but connections and transactions are held for the full duration of the work; measure pool exhaustion.</td></tr>
+  <tr><td>E</td><td>Batch claim (<code>LIMIT 10</code>) and process a batch per round trip</td><td>Fewer round trips vs head-of-line blocking and a larger loss when a worker dies; the lease must cover the whole batch.</td></tr>
+  <tr><td>F</td><td>A single leader: one poller takes a <code>pg_try_advisory_lock</code> and hands out work, other instances stay idle</td><td>When "only one instance runs this" is enough, and the failover story (what releases the lock?).</td></tr>
+  <tr><td>G</td><td>Fair per-key ordering: an advisory lock on <code>hashtext(candidate_id)</code> so that one candidate's alerts are processed in order</td><td>Ordering versus parallelism; lock-key collisions.</td></tr>
+  <tr><td>H</td><td>Wake workers with <code>LISTEN/NOTIFY</code> instead of (or besides) polling</td><td>Latency without a busy loop; why NOTIFY is only a hint, never the source of truth.</td></tr>
+  <tr><td>I</td><td>Reaper job instead of "expired lease counts as claimable": a scheduled statement that moves expired <code>PROCESSING</code> rows back to <code>PENDING</code></td><td>Where recovery logic lives; the reaper itself runs on several instances (what stops them colliding?).</td></tr>
+</table>
+<p>For B versus C write one throughput test: 2&nbsp;000 jobs with a simulated 5 ms of work, 1/2/4/8 workers, jobs per second and the total time. Put the table in the PR; seeing the numbers is what makes <code>SKIP LOCKED</code> stick.</p>
+
+<h2>4. Specs to write</h2>
+<ul class="check">
+  <li><strong>No duplicates, no losses.</strong> 1&nbsp;000 jobs, 8 workers; every job id is recorded by the fake sender exactly once (collect in a concurrent set and count) and ends <code>DONE</code>. Run it repeatedly.</li>
+  <li><strong>Crash recovery.</strong> A worker that claims a job and never completes it (simulate by claiming through the port and abandoning). After the lease passes (controllable clock), another worker processes it; the attempt counter is 2.</li>
+  <li><strong>Late completion.</strong> A slow worker whose lease expired and whose job was taken by another cannot mark it <code>DONE</code> (0 rows affected) and does not overwrite the new worker's result.</li>
+  <li><strong>Retry and backoff.</strong> A failing job returns to <code>PENDING</code> with a later <code>run_at</code> (data-driven over attempts 1..n: delays grow); after the maximum it is <code>DEAD</code> and no worker picks it up.</li>
+  <li><strong>Due time.</strong> A job with <code>run_at</code> in the future is not claimed.</li>
+  <li><strong>Idempotent effect.</strong> The same business key enqueued twice produces one job (the unique constraint); a duplicate delivery of the same job produces one alert in the fake sender.</li>
+  <li><strong>The index.</strong> An integration spec that checks <code>EXPLAIN</code> of the claim uses the partial index and has no Sort node, on a table with many finished rows.</li>
+  <li><strong>Graceful stop.</strong> After a stop request, in-flight jobs finish and no new job is claimed.</li>
+</ul>
+
+<h2>5. Definition of done</h2>
+<ul class="check">
+  <li>Variants A, B and C implemented; the comparison table (correctness, throughput, behaviour on crash) is in the PR.</li>
+  <li>The PR names the delivery semantics (at-least-once) and where idempotency is enforced.</li>
+  <li>The index and its <code>EXPLAIN</code> are documented; the migration number is the next free one at merge time.</li>
+  <li><code>./mvnw verify</code> green, including <code>ArchitectureSpec</code> (the worker is an adapter or an application service in <code>alerts</code>, not in <code>shared</code>).</li>
+</ul>
+<div class="callout"><strong>Out of scope</strong>
+Matching offers to saved searches, real e-mail or push delivery, a message broker, a dead-letter UI. The roadmap's outbox and Kafka blocks build on this table.</div>
+
+<div class="callout ok"><strong>Questions to be able to answer afterwards</strong>
+Why is the claim a single statement? What exactly does <code>SKIP LOCKED</code> skip? Why can the same job still run twice? What would change if the jobs table had 100 million finished rows?</div>
+</main>
+</body>
+</html>
