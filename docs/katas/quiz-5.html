@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiz 5</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / <a href="checklist.html">checklist</a> / quiz 5</p>
+<h1>Mini quiz - Kata 5 - A job queue with SKIP LOCKED</h1>
+<p>Answer each question <strong>aloud, in your own words, and record it</strong> (one to three sentences each; do not look at the theory while answering). When you have finished, open the <a href="answers-5.html">answers</a>, and afterwards paste your transcript into the Q&amp;A session. Theory to read first: <a href="t3-locks-deadlocks-patterns.html">t3-locks-deadlocks-patterns.html</a>, kata: <a href="05-skip-locked-queue.html">05-skip-locked-queue.html</a>.</p>
+<ol>
+<li><p>Why might a database table be a reasonable queue, and what does it give that a broker does not?</p></li>
+<li><p>Why do two workers that "select the first PENDING job and then update it" process the same job?</p></li>
+<li><p>What happens with <code>SELECT ... FOR UPDATE LIMIT 1</code> without <code>SKIP LOCKED</code> and several workers?</p></li>
+<li><p>What exactly does <code>SKIP LOCKED</code> do, and what are its downsides?</p></li>
+<li><p>Why is the claim a single statement, and what is the usual shape?</p></li>
+<li><p>What is a lease (visibility timeout) and why is it needed? What happens when a slow worker finishes after its lease expired?</p></li>
+<li><p>At-least-once versus at-most-once versus exactly-once: what does a queue like this give and what must the consumer do?</p></li>
+<li><p>Describe retry with backoff and a dead state. Why jitter?</p></li>
+<li><p>Which index serves the claim query, and what is special about a queue table's storage behaviour?</p></li>
+<li><p>What ordering does the queue guarantee? How would you get ordering per candidate?</p></li>
+<li><p>Which clock should compute the lease, and why does it matter?</p></li>
+<li><p>Compare holding the row lock for the whole processing (no <code>PROCESSING</code> state) with claim-then-process-then-complete.</p></li>
+<li><p><code>NOWAIT</code>, <code>SKIP LOCKED</code>, advisory locks: when each?</p></li>
+<li><p>How should the worker pool be built and stopped?</p></li>
+<li><p>How do you prove "no duplicates, no losses" and crash recovery in tests?</p></li>
+</ol>
+
+</main>
+</body>
+</html>
