@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kata checklist</title>
+<link rel="stylesheet" href="style.css">
+<style>ul.check{list-style:none;padding-left:0}ul.check li{margin:.4em 0}ul.check input:checked+*{}</style>
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / checklist</p>
+<h1>Kata checklist</h1>
+<p>Work through each kata top to bottom. Ticks are stored in this browser only (local storage). Suggested order: 1, 3, 4, 5. Theory 4 and 5 (<a href="t4-java-concurrency.html">Java concurrency</a>, <a href="t5-partitioning-sharding.html">sharding</a>) have no kata; read them whenever you like.</p>
+<h2>Kata 1 - Keyset pagination</h2>
+<ul class="check">
+<li><label><input type="checkbox" data-k="k10"> Read the theory: <a href="t1-indexes.html">t1-indexes.html</a></label></li>
+<li><label><input type="checkbox" data-k="k11"> Mini quiz: record your spoken answers: <a href="quiz-1.html">quiz-1.html</a></label></li>
+<li><label><input type="checkbox" data-k="k12"> Read the model answers (only after recording): <a href="answers-1.html">answers-1.html</a></label></li>
+<li><label><input type="checkbox" data-k="k13"> Q&amp;A session: paste your transcript to Claude and discuss what to improve</label></li>
+<li><label><input type="checkbox" data-k="k14"> Read the kata task: <a href="01-keyset-pagination.html">01-keyset-pagination.html</a></label></li>
+<li><label><input type="checkbox" data-k="k15"> Code it yourself, on branch <code>feat/6-candidates-keyset</code></label></li>
+<li><label><input type="checkbox" data-k="k16"> Review: Claude evaluates the solution and discusses pros and cons</label></li>
+<li><label><input type="checkbox" data-k="k17"> Fixes: you apply them, guided by the review and suggestions</label></li>
+</ul>
+<h2>Kata 3 - Optimistic locking</h2>
+<ul class="check">
+<li><label><input type="checkbox" data-k="k30"> Read the theory: <a href="t2-transactions-isolation-mvcc.html">t2-transactions-isolation-mvcc.html</a></label></li>
+<li><label><input type="checkbox" data-k="k31"> Mini quiz: record your spoken answers: <a href="quiz-3.html">quiz-3.html</a></label></li>
+<li><label><input type="checkbox" data-k="k32"> Read the model answers (only after recording): <a href="answers-3.html">answers-3.html</a></label></li>
+<li><label><input type="checkbox" data-k="k33"> Q&amp;A session: paste your transcript to Claude and discuss what to improve</label></li>
+<li><label><input type="checkbox" data-k="k34"> Read the kata task: <a href="03-optimistic-locking.html">03-optimistic-locking.html</a></label></li>
+<li><label><input type="checkbox" data-k="k35"> Code it yourself, on branch <code>feat/3-candidate-optimistic-locking</code></label></li>
+<li><label><input type="checkbox" data-k="k36"> Review: Claude evaluates the solution and discusses pros and cons</label></li>
+<li><label><input type="checkbox" data-k="k37"> Fixes: you apply them, guided by the review and suggestions</label></li>
+</ul>
+<h2>Kata 4 - Idempotency keys</h2>
+<ul class="check">
+<li><label><input type="checkbox" data-k="k40"> Read the theory: <a href="t3-locks-deadlocks-patterns.html">t3-locks-deadlocks-patterns.html</a></label></li>
+<li><label><input type="checkbox" data-k="k41"> Mini quiz: record your spoken answers: <a href="quiz-4.html">quiz-4.html</a></label></li>
+<li><label><input type="checkbox" data-k="k42"> Read the model answers (only after recording): <a href="answers-4.html">answers-4.html</a></label></li>
+<li><label><input type="checkbox" data-k="k43"> Q&amp;A session: paste your transcript to Claude and discuss what to improve</label></li>
+<li><label><input type="checkbox" data-k="k44"> Read the kata task: <a href="04-idempotency-keys.html">04-idempotency-keys.html</a></label></li>
+<li><label><input type="checkbox" data-k="k45"> Code it yourself, on branch <code>feat/15-idempotency-keys</code></label></li>
+<li><label><input type="checkbox" data-k="k46"> Review: Claude evaluates the solution and discusses pros and cons</label></li>
+<li><label><input type="checkbox" data-k="k47"> Fixes: you apply them, guided by the review and suggestions</label></li>
+</ul>
+<h2>Kata 5 - SKIP LOCKED job queue</h2>
+<ul class="check">
+<li><label><input type="checkbox" data-k="k50"> Read the theory: <a href="t3-locks-deadlocks-patterns.html">t3-locks-deadlocks-patterns.html</a></label></li>
+<li><label><input type="checkbox" data-k="k51"> Mini quiz: record your spoken answers: <a href="quiz-5.html">quiz-5.html</a></label></li>
+<li><label><input type="checkbox" data-k="k52"> Read the model answers (only after recording): <a href="answers-5.html">answers-5.html</a></label></li>
+<li><label><input type="checkbox" data-k="k53"> Q&amp;A session: paste your transcript to Claude and discuss what to improve</label></li>
+<li><label><input type="checkbox" data-k="k54"> Read the kata task: <a href="05-skip-locked-queue.html">05-skip-locked-queue.html</a></label></li>
+<li><label><input type="checkbox" data-k="k55"> Code it yourself, on branch <code>feat/16-alert-job-queue</code></label></li>
+<li><label><input type="checkbox" data-k="k56"> Review: Claude evaluates the solution and discusses pros and cons</label></li>
+<li><label><input type="checkbox" data-k="k57"> Fixes: you apply them, guided by the review and suggestions</label></li>
+</ul>
+<script>
+document.querySelectorAll('input[data-k]').forEach(function(c){
+  var k='katachk:'+c.dataset.k; c.checked=localStorage.getItem(k)==='1';
+  c.addEventListener('change',function(){localStorage.setItem(k,c.checked?'1':'0')});
+});
+</script>
+</main>
+</body>
+</html>

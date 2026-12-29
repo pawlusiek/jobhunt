@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiz 4</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / <a href="checklist.html">checklist</a> / quiz 4</p>
+<h1>Mini quiz - Kata 4 - Idempotency keys</h1>
+<p>Answer each question <strong>aloud, in your own words, and record it</strong> (one to three sentences each; do not look at the theory while answering). When you have finished, open the <a href="answers-4.html">answers</a>, and afterwards paste your transcript into the Q&amp;A session. Theory to read first: <a href="t3-locks-deadlocks-patterns.html">t3-locks-deadlocks-patterns.html</a>, kata: <a href="04-idempotency-keys.html">04-idempotency-keys.html</a>.</p>
+<ol>
+<li><p>A network call can end in three ways. Which, and why do they make retries necessary and dangerous?</p></li>
+<li><p>Which HTTP methods are idempotent, and what does an <code>Idempotency-Key</code> header add to <code>POST</code>?</p></li>
+<li><p>List the required server behaviours: first request, same key with the same body, same key with a different body, same key while the first is still running, first attempt failed.</p></li>
+<li><p>Why does "check whether the key exists, then insert it" fail, and what makes the unique index the right tool?</p></li>
+<li><p>Walk through <code>INSERT ... ON CONFLICT DO NOTHING</code> for two concurrent identical requests. What does the second request do and what does it learn?</p></li>
+<li><p>Why should the key insert and the business work share one transaction? What goes wrong with two transactions, and how would you recover?</p></li>
+<li><p>Why should you not catch a duplicate-key exception in Java and continue in the same transaction?</p></li>
+<li><p>Why does an in-memory map (<code>ConcurrentHashMap.putIfAbsent</code>) not solve the problem?</p></li>
+<li><p>How does natural idempotency (a unique e-mail with an upsert) differ from an idempotency key?</p></li>
+<li><p>What do you store with a key, which outcomes do you not store, and what status does a replay return?</p></li>
+<li><p>What are the request hash and the per-client scope for?</p></li>
+<li><p>How do keys expire and why does it matter?</p></li>
+<li><p>Where does the key handling live in the hexagonal structure, and what does <code>CLAUDE.md</code> say about <code>shared</code>?</p></li>
+<li><p>Which errors do you retry, how, and why must the operation be idempotent or guarded by a key?</p></li>
+<li><p>How do you test the race? What do you assert?</p></li>
+</ol>
+
+</main>
+</body>
+</html>

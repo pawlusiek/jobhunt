@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kata 3 - Optimistic locking for PATCH</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / 3</p>
+<h1>Kata 3 - Optimistic locking for <code>PATCH /candidates/{id}</code></h1>
+<p>Make sure an update based on stale data can never silently overwrite a newer one, and prove it with two threads.</p>
+
+<div class="meta">
+  <div><b>Area</b>Concurrency in the database</div>
+  <div><b>Module</b><code>profile</code></div>
+  <div><b>Issue</b><a href="https://github.com/pawlusiek/jobhunt/issues/3">#3</a> (the design questions are listed there too)</div>
+  <div><b>Branch</b><code>feat/3-candidate-optimistic-locking</code></div>
+  <div><b>Estimate</b>2 d</div>
+  <div><b>Course</b>part II (lost update, MVCC, optimistic locking)</div>
+</div>
+
+<div class="callout ok"><strong>Read first</strong>
+<a href="t2-transactions-isolation-mvcc.html">Theory 2: transactions, anomalies, isolation, MVCC</a> and
+<a href="t3-locks-deadlocks-patterns.html">Theory 3: locks, optimistic vs pessimistic, deadlocks, patterns</a>
+(sections on lost update, row locks and optimistic locking are the core).</div>
+
+<h2>1. The problem: the lost update</h2>
+<p>A candidate edits their profile in a form. The form loads the candidate, the user thinks for a minute, then sends a
+<code>PATCH</code>. Meanwhile another session (a second browser tab, the future MCP client, an agent) changed the same
+row. Without any protection the last writer wins and the first change disappears without a trace. No error, no log line,
+just a wrong state. This is a <em>lost update</em>.</p>
+
+<p>It is worth noticing that the database's default isolation level (<code>READ COMMITTED</code>) does <strong>not</strong>
+prevent this. Each statement is atomic, but the interval between "read the row" and "write the row" is spread over two
+HTTP requests, so no single transaction can cover it. The protection has to travel with the request.</p>
+
+<figure>
+<svg viewBox="0 0 760 330" role="img" aria-label="Lost update: two clients read the same state, the second write overwrites the first">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <text x="95" y="22" class="b" text-anchor="middle">Client A</text>
+  <text x="380" y="22" class="b" text-anchor="middle">Client B</text>
+  <text x="665" y="22" class="b" text-anchor="middle">Database row</text>
+  <line x1="95" y1="32" x2="95" y2="318" class="life"/><line x1="380" y1="32" x2="380" y2="318" class="life"/><line x1="665" y1="32" x2="665" y2="318" class="life"/>
+  <path d="M95 60 L655 60" class="ar"/><text x="300" y="54" class="m">GET: name "Ann", headline "Dev"</text>
+  <path d="M380 100 L655 100" class="ar"/><text x="440" y="94" class="m">GET: name "Ann", headline "Dev"</text>
+  <path d="M95 150 L655 150" class="ar"/><text x="150" y="144" class="m">PATCH headline = "Senior Dev"</text>
+  <rect x="560" y="160" width="190" height="26" class="good"/><text x="570" y="178">now: Ann / "Senior Dev"</text>
+  <path d="M380 220 L655 220" class="ar"/><text x="395" y="214" class="m">PATCH name = "Ann Kowalska"</text>
+  <rect x="540" y="232" width="210" height="44" class="bad"/><text x="550" y="250">now: Ann Kowalska / "Dev"</text><text x="550" y="268" class="b">A's headline is lost</text>
+  <text x="20" y="312" class="m">B built its write on the state it read before A's change; nothing told the database that.</text>
+</svg>
+<figcaption>Figure 1. Two requests, each correct on its own, together lose data.</figcaption>
+</figure>
+
+<h2>2. Proposed solution: a version that travels with the request</h2>
+<p>Optimistic locking takes no lock while the user is thinking. It records a <em>version</em> next to the data and lets a
+write succeed only if the version is still the one the writer saw. A conflict is detected at write time, by the database,
+in one atomic statement: <code>UPDATE ... SET ..., version = version + 1 WHERE id = ? AND version = ?</code>. If it
+touches 0 rows, somebody was faster.</p>
+
+<figure>
+<svg viewBox="0 0 760 300" role="img" aria-label="With a version, the second write matches zero rows and is rejected">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <text x="95" y="22" class="b" text-anchor="middle">Client A</text><text x="380" y="22" class="b" text-anchor="middle">Client B</text><text x="665" y="22" class="b" text-anchor="middle">Database row</text>
+  <line x1="95" y1="32" x2="95" y2="288" class="life"/><line x1="380" y1="32" x2="380" y2="288" class="life"/><line x1="665" y1="32" x2="665" y2="288" class="life"/>
+  <path d="M95 58 L655 58" class="ar"/><text x="270" y="52" class="m">GET -&gt; ETag "3"</text>
+  <path d="M380 92 L655 92" class="ar"/><text x="440" y="86" class="m">GET -&gt; ETag "3"</text>
+  <path d="M95 132 L655 132" class="ar"/><text x="105" y="126" class="m">PATCH, If-Match "3"</text>
+  <rect x="580" y="142" width="170" height="26" class="good"/><text x="590" y="160">1 row, version = 4</text>
+  <path d="M655 196 L105 196" class="ar ret"/><text x="200" y="190" class="m">200, ETag "4"</text>
+  <path d="M380 226 L655 226" class="ar"/><text x="395" y="220" class="m">PATCH, If-Match "3"</text>
+  <rect x="580" y="236" width="170" height="26" class="bad"/><text x="590" y="254">WHERE version = 3: 0 rows</text>
+  <path d="M655 280 L390 280" class="ar x"/><text x="440" y="274" class="m">problem+json, B reloads</text>
+</svg>
+<figcaption>Figure 2. The same race with a version. Exactly one writer wins, the other is told to start from the new state.</figcaption>
+</figure>
+
+<h3>2.1 Where the version already is</h3>
+<p>Do not start from zero. <code>V1__create_candidate.sql</code> already has <code>version BIGINT NOT NULL DEFAULT 0</code>
+and <code>CandidateJpaEntity</code> already has <code>@Version private long version</code>. What is missing is the
+whole path to the client: the domain type and the use case do not know about the version, the response does not carry it,
+and the request cannot send it back. Reading the persistence adapter first will save time.</p>
+
+<h3>2.2 The HTTP contract</h3>
+<ul>
+  <li><code>GET /candidates/{id}</code> and <code>PATCH</code> return a strong <code>ETag</code> header built from the version
+      (for example <code>"3"</code>).</li>
+  <li><code>PATCH</code> reads <code>If-Match</code>. The value, once parsed, is the expected version.</li>
+  <li><code>PATCH</code> changes only the fields present in the body. Think about the three states of a field: absent
+      (leave it), present with a value, present as <code>null</code> (clear it, allowed for <code>headline</code> only).
+      With a Java record DTO the first and third look the same unless you design for it; pick a representation and write the
+      specs for all three before the code.</li>
+  <li>The e-mail cannot be changed through this endpoint.</li>
+</ul>
+
+<h3>2.3 Design decisions you own (write the answers in the PR)</h3>
+<table>
+  <tr><th>Question</th><th>Options</th><th>My lean</th></tr>
+  <tr><td>Status for a stale <code>If-Match</code></td>
+      <td><code>412 Precondition Failed</code> (what RFC 9110 defines for a failed precondition) or <code>409 Conflict</code> (the team's usual conflict status)</td>
+      <td>412, with its own problem type such as <code>urn:problem-type:candidate-version-mismatch</code>. The type names the kind of error, as <code>CLAUDE.md</code> requires; the status follows the protocol.</td></tr>
+  <tr><td>Missing <code>If-Match</code></td>
+      <td>reject with <code>428 Precondition Required</code>, or allow a blind update</td>
+      <td>428. A blind update is exactly the lost update you are removing; allowing it makes the protection optional for the clients that need it most.</td></tr>
+  <tr><td>Where the version lives</td>
+      <td>a read-only field on the domain <code>Candidate</code>, or only in the use-case command and the persistence adapter</td>
+      <td>It has to reach the use case as "expected version" and come back out with the result, so keeping it out of the domain entirely is awkward. Decide and justify. Either way the domain must not know about JPA.</td></tr>
+  <tr><td>Version check mechanism</td>
+      <td>JPA <code>@Version</code>, or an explicit <code>WHERE version = ?</code> in a query you write</td>
+      <td>Both are valid. See the trap below before choosing.</td></tr>
+  <tr><td><code>ETag</code> format</td><td>quoted version number, or an opaque hash</td><td>A quoted number is enough, and weak/strong semantics stay simple.</td></tr>
+</table>
+
+<div class="callout trap"><strong>Trap: comparing against the wrong version</strong>
+A very common implementation loads the entity by id (so it has the <em>current</em> version), sets the new field values and
+saves. Hibernate then checks the current version against itself, and the check always passes. The client's
+<code>If-Match</code> is never compared with anything. The expected version must be compared with the one in the database,
+either by putting the client's value into the entity before saving or by an explicit
+<code>WHERE version = :expected</code>. Your concurrency spec (below) fails for exactly this bug, which is the reason to
+write it before the implementation.</div>
+
+<div class="callout trap"><strong>Trap: <code>save</code> on a primitive <code>long</code> version</strong>
+For an entity with an assigned id, Spring Data cannot tell "new" from "existing" from a primitive version and may issue an
+extra <code>SELECT</code> (a merge) before the write. Turn on SQL logging in a test and look at what is really executed
+for one update; know how many statements it is and why.</div>
+
+<div class="callout"><strong>Trap: read-modify-write on the same row without a version</strong>
+Anything that changes a candidate later (skills, CV, other endpoints) must go through the same versioned path, or it
+bypasses the protection. Note where this matters in the PR.</div>
+
+<h2>3. Implement it several ways</h2>
+<p>The same behaviour can be built on very different mechanisms. Put the "save with a precondition" step behind one out port
+and write each mechanism as its own adapter strategy. <strong>One data-driven concurrency spec runs against every
+strategy</strong> (a <code>where:</code> table with the strategy as a parameter). A and B are required; D is the optional comparison with a row lock. The other variants are listed below as theory only.</p>
+<table>
+  <tr><th>#</th><th>Strategy</th><th>How it works</th><th>What you learn</th></tr>
+  <tr><td>A</td><td>JPA <code>@Version</code>, expected version copied into the entity</td><td>Hibernate adds <code>AND version = ?</code> to the <code>UPDATE</code> and throws on 0 rows.</td><td>The framework way; the "wrong version" trap above; the extra <code>SELECT</code>.</td></tr>
+  <tr><td>B</td><td>Explicit conditional <code>UPDATE ... WHERE id = ? AND version = ?</code> (native or <code>@Modifying</code> query) returning the affected row count</td><td>0 rows means conflict <em>or</em> missing id: you must tell them apart (a second query, or <code>RETURNING</code> plus a lookup).</td><td>No hidden magic, one statement, and the "why did it fail" problem.</td></tr>
+    <tr><td>D</td><td>Pessimistic: <code>SELECT ... FOR UPDATE</code> in one transaction, check the version in Java, then update</td><td>The second writer waits for the first to commit, then sees the new version and fails the check.</td><td>The difference you were asked about: waiting vs failing. Look at what the second request does in <code>pg_stat_activity</code> / <code>pg_locks</code> while it waits.</td></tr>
+    </table>
+<p>For each strategy note in the PR: number of SQL statements for one update, what a conflicting request does (fails
+immediately or waits), what the client sees, and how it behaves under 20 concurrent writers to the same row. A tiny
+throughput test (20 threads, 200 updates, count successes and conflicts) makes the optimistic-versus-pessimistic trade-off
+visible in numbers instead of words.</p>
+<div class="callout"><strong>Worth knowing, deliberately not part of the kata</strong>
+Rarer or more exotic approaches. Read them, do not implement them (see the scope rule in the index):
+<ul>
+  <li><strong>C</strong> Compare a value instead of a counter: <code>WHERE updated_at = ?</code> or a hash of the editable fields <em>(what you would learn: Why a timestamp token is weaker (clock resolution, two updates in the same microsecond) and what a content hash does better and worse.)</em></li>
+  <li><strong>E</strong> Pessimistic with the weaker <code>FOR NO KEY UPDATE</code> <em>(what you would learn: The lock-mode matrix; why <code>FOR UPDATE</code> is stronger than you usually need.)</em></li>
+  <li><strong>F</strong> Optimistic with a server-side retry for "safe" patches <em>(what you would learn: Field-level merge vs whole-row conflict; when automatic merging is wrong (two people edited the same field).)</em></li>
+</ul></div>
+
+<h2>4. Specs to write (first)</h2>
+<ul class="check">
+  <li><strong>The one that matters.</strong> Two threads read the same candidate (same version), then both send
+      <code>PATCH</code> with that version, released together by a <code>CountDownLatch</code> or <code>CyclicBarrier</code>.
+      Exactly one gets <code>200</code>, the other the conflict status, and the stored row contains the winner's data and
+      <code>version + 1</code>, not +2. Run it many times (a <code>where:</code> table of repetitions or a loop) so a
+      lucky schedule cannot hide a bug.</li>
+  <li>Sequential stale write: update with version 0, then again with 0, gives the conflict status and changes nothing.</li>
+  <li>Happy path: <code>200</code>, new <code>ETag</code>, only the provided fields changed.</li>
+  <li>Field states: absent, value, <code>null</code>, blank headline; <code>fullName: null</code> is rejected (400).</li>
+  <li><code>404</code> for an unknown id (before or after the version check? decide, and spec it), <code>400</code> for a
+      malformed id, <code>400</code> for a malformed <code>If-Match</code>, <code>428</code> for a missing one.</li>
+  <li>Unit specs for the use case with a Spock mock of the out port: <code>1 * repository.save(_)</code> with the expected
+      version passed through; the conflict exception maps to the problem type in the web layer.</li>
+  <li>Postman: update, update with a stale <code>If-Match</code> (assert status and problem <code>type</code>), missing header.</li>
+</ul>
+
+<h2>5. When optimistic locking is the wrong tool</h2>
+<p>It pays off when conflicts are rare and the "think time" is long: form edits, API clients with stale data. With a hot row
+that many writers update all the time (a counter, a balance, a stock level) most attempts fail and retries waste work;
+there a conditional single statement or a pessimistic lock is better. That is exactly the next two katas. Write two
+sentences in the PR on why a candidate profile is the right case for optimistic locking.</p>
+
+<h2>6. Definition of done</h2>
+<ul class="check">
+  <li>The five design questions answered in the PR description.</li>
+  <li>The concurrency spec is green and was seen failing against a naive implementation first.</li>
+  <li><code>./mvnw verify</code> green, including <code>ArchitectureSpec</code>; Postman collection updated.</li>
+</ul>
+
+<div class="callout"><strong>Out of scope</strong>
+Skills, CV upload, other candidate fields, automatic retry on the client side.</div>
+</main>
+</body>
+</html>

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiz 1</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / <a href="checklist.html">checklist</a> / quiz 1</p>
+<h1>Mini quiz - Kata 1 - Keyset pagination and an index that serves it</h1>
+<p>Answer each question <strong>aloud, in your own words, and record it</strong> (one to three sentences each; do not look at the theory while answering). When you have finished, open the <a href="answers-1.html">answers</a>, and afterwards paste your transcript into the Q&amp;A session. Theory to read first: <a href="t1-indexes.html">t1-indexes.html</a>, kata: <a href="01-keyset-pagination.html">01-keyset-pagination.html</a>.</p>
+<ol>
+<li><p>Why is "an index on every column" an anti-pattern?</p></li>
+<li><p>Describe how a B-tree finds <code>id = 73</code>. Why is the tree so shallow, and why are range scans cheap?</p></li>
+<li><p>Which of these can use a plain B-tree index on <code>email</code>: <code>=</code>, <code>LIKE 'foo%'</code>, <code>LIKE '%bar.com'</code>, <code>LOWER(email) = 'x'</code>, <code>email &lt;&gt; 'x'</code>, <code>IS NULL</code>? Why?</p></li>
+<li><p>What do these tell you in an <code>EXPLAIN (ANALYZE, BUFFERS)</code> plan: cost, estimated rows versus actual rows, Index Cond versus Filter, Rows Removed by Filter, Buffers?</p></li>
+<li><p>When does the planner pick a Seq Scan although an index exists?</p></li>
+<li><p>Compare Index Scan, Bitmap Heap Scan and Index Only Scan. What must be true for an Index Only Scan?</p></li>
+<li><p>Define cardinality and selectivity. Why do statistics matter and what do you run after a bulk load?</p></li>
+<li><p>An index on <code>(A, B, C)</code>: which of <code>WHERE A=?</code>, <code>WHERE B=?</code>, <code>WHERE A=? AND C=?</code>, <code>WHERE A=? AND B&gt;?</code> use it, and how well? Why?</p></li>
+<li><p>Design the index for <code>WHERE user_id = ? AND status = ? AND created_at &gt; ? ORDER BY created_at DESC</code>. State your rule for the column order.</p></li>
+<li><p>Explain a partial index with a queue of <code>PENDING</code> jobs. What must the query contain to use it?</p></li>
+<li><p>What does <code>INCLUDE</code> do in <code>CREATE INDEX</code>, why can you not filter or sort on included columns, and what are the costs?</p></li>
+<li><p>Why can <code>WHERE created_at::date = '2026-05-29'</code> not use an index on <code>created_at</code>, and what is the fix?</p></li>
+<li><p>Why is <code>OFFSET</code> pagination slow and unstable? How does keyset pagination work and what do you give up?</p></li>
+<li><p>Why does the keyset query need a tie-breaker (<code>id</code>), a row-value comparison, and <code>size + 1</code> rows?</p></li>
+<li><p>Why does <code>(a, b)</code> serve <code>ORDER BY a DESC, b DESC</code> but not <code>ORDER BY a DESC, b ASC</code>? What is the timestamp-precision trap in the cursor?</p></li>
+</ol>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiz 3</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / <a href="checklist.html">checklist</a> / quiz 3</p>
+<h1>Mini quiz - Kata 3 - Optimistic locking for PATCH</h1>
+<p>Answer each question <strong>aloud, in your own words, and record it</strong> (one to three sentences each; do not look at the theory while answering). When you have finished, open the <a href="answers-3.html">answers</a>, and afterwards paste your transcript into the Q&amp;A session. Theory to read first: <a href="t2-transactions-isolation-mvcc.html">t2-transactions-isolation-mvcc.html</a>, kata: <a href="03-optimistic-locking.html">03-optimistic-locking.html</a>.</p>
+<ol>
+<li><p>Describe a lost update with two transactions. Why does the default READ COMMITTED level not prevent it when the read and the write are separate HTTP requests?</p></li>
+<li><p>Name four ways to prevent a lost update and when each fits.</p></li>
+<li><p>Why is <code>UPDATE ... SET balance = balance - 30 WHERE balance &gt;= 30</code> safe at READ COMMITTED while "SELECT balance, then UPDATE" is not? What happens to the second writer?</p></li>
+<li><p>Explain MVCC in a few sentences: what are <code>xmin</code> and <code>xmax</code>, and why do readers not block writers?</p></li>
+<li><p>What does each PostgreSQL isolation level guarantee, how does Repeatable Read differ from the SQL standard, and which anomaly survives it?</p></li>
+<li><p>Pessimistic versus optimistic locking: how do you choose, and what are the failure modes of each?</p></li>
+<li><p>How does a <code>version</code> column work, and why must the check be part of the <code>UPDATE</code> rather than a separate <code>SELECT</code>?</p></li>
+<li><p>What is the "wrong version" trap with JPA <code>@Version</code>?</p></li>
+<li><p>Explain <code>ETag</code> and <code>If-Match</code>. Argue for 412, for 409 and for 428.</p></li>
+<li><p>Compare <code>FOR UPDATE</code>, <code>FOR NO KEY UPDATE</code>, <code>FOR SHARE</code> and <code>FOR KEY SHARE</code>. What does <code>FOR UPDATE</code> not block?</p></li>
+<li><p>What is a deadlock, how does PostgreSQL detect it, and how do you avoid it? Which SQLSTATEs do you retry?</p></li>
+<li><p>Where does the retry live in a Spring application and why not inside the <code>@Transactional</code> method?</p></li>
+<li><p>How do you test a concurrency rule reliably? What exactly do you assert in the two-writer test?</p></li>
+<li><p>When is optimistic locking the wrong tool? Why do long transactions hurt even when they take no locks?</p></li>
+</ol>
+
+</main>
+</body>
+</html>

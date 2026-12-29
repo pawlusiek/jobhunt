@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theory 5 - Scaling a database: replication, partitioning, sharding</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / theory 5</p>
+<h1>Theory 5 - Scaling a database: replication, partitioning, sharding</h1>
+<p>The last topic of the course. Like <a href="t4-java-concurrency.html">theory 4</a> it is <strong>theory only</strong>, by the scope rule in the <a href="index.html">index</a>: sharding is rare, expensive and not something JobHunt needs, so you read it, draw it, be able to
+discuss it, and do not build it. Partitioning, the smaller sibling, is the one you may meet in real projects; section 3 says when it would make sense for JobHunt.</p>
+
+<div class="callout"><strong>Contents</strong>
+1 The scaling ladder - 2 Read replicas - 3 Partitioning - 4 Partitioning versus sharding - 5 Sharding strategies - 6 Choosing the shard key -
+7 The cross-shard problems - 8 Replication versus sharding - 9 Architectures - 10 Questions to ask before you shard - 11 What it means for JobHunt - 12 Check yourself</div>
+
+<h2>1. The scaling ladder</h2>
+<p>Sharding is the <em>last</em> rung, not the first. Each rung below is cheaper, simpler and reversible; climb only when the one below demonstrably is not enough.</p>
+<figure>
+<svg viewBox="0 0 820 330" role="img" aria-label="Ladder from one server up to sharding">
+  <g>
+    <rect x="10" y="280" width="800" height="40" class="good"/><text x="20" y="304"><tspan class="b">1. One server, one database.</tspan> A big machine handles tens of thousands of users; most applications never leave this rung.</text>
+    <rect x="50" y="234" width="760" height="40" class="good"/><text x="60" y="258"><tspan class="b">2. Tune.</tspan> Indexes (theory 1), better queries, a connection pooler, a cache.</text>
+    <rect x="90" y="188" width="720" height="40" class="good"/><text x="100" y="212"><tspan class="b">3. Scale up.</tspan> More CPU, RAM, faster disks. Simple, but with a ceiling and rising price per unit.</text>
+    <rect x="130" y="142" width="680" height="40" class="hot"/><text x="140" y="166"><tspan class="b">4. Read replicas.</tspan> Scale reads and availability; storage and writes do not scale.</text>
+    <rect x="170" y="96" width="640" height="40" class="hot"/><text x="180" y="120"><tspan class="b">5. Partitioning.</tspan> One database, one logical table split into physical pieces. Still one server.</text>
+    <rect x="210" y="50" width="600" height="40" class="bad"/><text x="220" y="74"><tspan class="b">6. Sharding.</tspan> Data spread over several servers; the application must know where to look.</text>
+  </g>
+  <text x="10" y="30" class="m">Cost and complexity grow upwards. Sharding is justified only if the data no longer fits a sensible machine, write traffic exceeds one primary, or the law requires data to stay in a region.</text>
+</svg>
+<figcaption>Figure 1.</figcaption>
+</figure>
+<p>What sharding costs: joins across shards become expensive or impossible, transactions across shards need sagas or two-phase commit, auto-increment ids stop working, every schema change must be orchestrated, debugging is harder, and every operational cost is multiplied by the
+number of shards.</p>
+
+<h2>2. Read replicas</h2>
+<p>Streaming replication ships the write-ahead log from the primary to one or more replicas that replay it. Writes go to the primary; reads can go to any replica.</p>
+<figure>
+<svg viewBox="0 0 820 200" role="img" aria-label="Primary with three read replicas">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <rect x="20" y="75" width="110" height="40" class="box"/><text x="38" y="100">app: writes</text>
+  <rect x="220" y="75" width="120" height="40" class="hot"/><text x="250" y="100">primary</text>
+  <rect x="520" y="20" width="140" height="36" class="good"/><text x="540" y="43">replica 1</text>
+  <rect x="520" y="80" width="140" height="36" class="good"/><text x="540" y="103">replica 2</text>
+  <rect x="520" y="140" width="140" height="36" class="good"/><text x="540" y="163">replica 3</text>
+  <path d="M130 95 L218 95" class="ar"/><path d="M340 88 L518 40" class="ar"/><path d="M340 95 L518 98" class="ar"/><path d="M340 102 L518 156" class="ar"/>
+  <text x="380" y="62" class="m">WAL stream</text>
+  <rect x="700" y="80" width="110" height="36" class="box"/><text x="712" y="103">app: reads</text><path d="M698 98 L662 98" class="ar"/>
+</svg>
+<figcaption>Figure 2.</figcaption>
+</figure>
+<ul>
+  <li>Scales <strong>reads</strong> and gives <strong>high availability</strong> (promote a replica if the primary dies). Does <strong>not</strong> scale storage (every replica holds everything) or writes (one primary).</li>
+  <li><strong>Replication lag</strong>: asynchronous replicas are slightly behind. A user who writes and immediately reads from a replica may not see their own write. Mitigations: read-your-writes routing (read from the primary for a short time after a write), or synchronous replication at a latency cost.</li>
+  <li><strong>Physical (streaming)</strong> replication: byte-identical copy, read-only, same major version. <strong>Logical</strong> replication: row changes per table (publication/subscription), usable across versions, for partial copies and for migrations.</li>
+</ul>
+
+<h2>3. Partitioning</h2>
+<p>Partitioning splits one logical table into physical pieces (partitions) <em>inside one database</em>. The application still sees one table; the planner knows about the pieces. PostgreSQL has had declarative partitioning since version 10.</p>
+<figure>
+<svg viewBox="0 0 820 300" role="img" aria-label="Range, list and hash partitioning">
+  <text x="10" y="20" class="b">RANGE (e.g. by month)</text>
+  <rect x="10" y="28" width="120" height="34" class="box"/><text x="20" y="50">2026-01</text><rect x="135" y="28" width="120" height="34" class="box"/><text x="145" y="50">2026-02</text><rect x="260" y="28" width="120" height="34" class="good"/><text x="270" y="50">2026-03</text>
+  <text x="400" y="50" class="m">best for time series; old data can be dropped as a whole piece</text>
+  <text x="10" y="102" class="b">LIST (e.g. by country or tenant)</text>
+  <rect x="10" y="110" width="120" height="34" class="box"/><text x="20" y="132">PL</text><rect x="135" y="110" width="120" height="34" class="box"/><text x="145" y="132">DE</text><rect x="260" y="110" width="120" height="34" class="box"/><text x="270" y="132">DEFAULT</text>
+  <text x="400" y="132" class="m">discrete values; keep a DEFAULT partition for the unexpected</text>
+  <text x="10" y="184" class="b">HASH (modulus 4)</text>
+  <rect x="10" y="192" width="90" height="34" class="box"/><text x="20" y="214">rem 0</text><rect x="105" y="192" width="90" height="34" class="box"/><text x="115" y="214">rem 1</text><rect x="200" y="192" width="90" height="34" class="box"/><text x="210" y="214">rem 2</text><rect x="295" y="192" width="90" height="34" class="box"/><text x="305" y="214">rem 3</text>
+  <text x="400" y="214" class="m">even spread when there is no natural range; no pruning for ranges</text>
+  <text x="10" y="262" class="m">Rule: the PRIMARY KEY and every UNIQUE constraint must include the partition key, because uniqueness is only checked inside a partition.</text>
+  <text x="10" y="282" class="m">A query that filters on the partition key is routed to the matching partitions only: partition pruning (visible in EXPLAIN).</text>
+</svg>
+<figcaption>Figure 3. Three ways to cut a table.</figcaption>
+</figure>
+<h3>Benefits</h3>
+<ol>
+  <li><strong>Partition pruning</strong>: <code>WHERE created_at &gt;= '2026-05-01'</code> reads only the recent partitions.</li>
+  <li><strong>Cheap deletion of old data</strong>: <code>DROP</code> or <code>DETACH</code> a partition instead of a huge <code>DELETE</code> that creates dead tuples and WAL (theory 2, MVCC).</li>
+  <li><strong>Maintenance per piece</strong>: <code>VACUUM</code>, <code>REINDEX</code> and <code>ANALYZE</code> on a small partition, with shorter locks.</li>
+  <li><strong>Smaller indexes per partition</strong>: shallower trees, more of the hot index in memory.</li>
+  <li><strong>Tiering</strong>: old partitions on cheaper disks.</li>
+</ol>
+<h3>Pitfalls</h3>
+<ul>
+  <li>The primary-key rule above; a global unique constraint on anything else is not available.</li>
+  <li>Partitions do not create themselves: someone (a job, <code>pg_partman</code>) must create next month's partition before it is needed, or inserts fail (unless there is a default partition, which then grows unnoticed).</li>
+  <li>A query <em>without</em> the partition key touches every partition and is slower than on one big table. Many small partitions also cost planning time.</li>
+  <li>Partitioning does not reduce the amount of data or the write load on the one server; it is an optimisation and a management tool.</li>
+</ul>
+
+<h2>4. Partitioning versus sharding</h2>
+<table>
+  <tr><th></th><th>Partitioning</th><th>Sharding</th></tr>
+  <tr><td>Servers</td><td>one</td><td>many</td></tr>
+  <tr><td>Who knows about the split</td><td>the database (the planner)</td><td>the application, or a proxy layer</td></tr>
+  <tr><td>Joins across pieces</td><td>easy, the database does it</td><td>hard, over the network</td></tr>
+  <tr><td>Transactions across pieces</td><td>ordinary ACID</td><td>saga or two-phase commit</td></tr>
+  <tr><td>Scales</td><td>I/O and manageability</td><td>storage and write throughput</td></tr>
+  <tr><td>Limit</td><td>one machine</td><td>practically none</td></tr>
+</table>
+<p>One sentence to remember: <strong>partitioning is an optimisation, sharding is an architecture.</strong> They combine: each shard can itself partition its big tables.</p>
+
+<h2>5. Sharding strategies</h2>
+<h3>5.1 Range-based</h3>
+<p>Each shard owns a range of key values (ids 0-1M on shard 1, 1M-2M on shard 2). Range queries that fit in a range stay on one shard and adding a shard at the end is easy. The classic failure is the <strong>hot spot</strong>: with a growing key
+(auto-increment, timestamp) all new writes go to the last shard while the others sit idle. That is not write scaling, it is partitioning spread over machines.</p>
+<h3>5.2 Hash-based</h3>
+<p><code>shard = hash(key) % N</code>. Even spread, no hot spots. The costs: a range query over the key hits every shard, and changing <code>N</code> reshuffles almost every key (<code>hash % 5</code> and <code>hash % 6</code> disagree for most keys).</p>
+<h3>5.3 Consistent hashing</h3>
+<p>Place both shards and keys on a ring of hash values; a key belongs to the first shard clockwise from it. Adding a shard takes over only the keys between it and its predecessor: about <code>1/N</code> of the data moves instead of nearly all.
+<strong>Virtual nodes</strong> (each physical shard owns many points on the ring) even out the load and spread the migrated data across all existing shards.</p>
+<figure>
+<svg viewBox="0 0 820 300" role="img" aria-label="Consistent hashing ring with three shards and a new shard D">
+  <circle cx="190" cy="150" r="105" fill="none" stroke="var(--line)" stroke-width="3"/>
+  <circle cx="190" cy="45" r="11" class="good"/><text x="208" y="49">A</text>
+  <circle cx="295" cy="150" r="11" class="hot"/><text x="313" y="154">B (hash 70)</text>
+  <circle cx="190" cy="255" r="11" class="good"/><text x="208" y="259">C</text>
+  <circle cx="115" cy="76" r="6" fill="var(--accent)"/><text x="30" y="72" class="m">key k1</text>
+  <circle cx="269" cy="85" r="6" fill="var(--accent)"/><text x="278" y="80" class="m">key (hash 20) -&gt; B</text>
+  <circle cx="269" cy="215" r="11" class="bad"/><text x="285" y="219">D (new)</text>
+  <text x="440" y="50" class="b">Modulo hashing</text>
+  <text x="440" y="72">N from 5 to 6: most keys change shard</text>
+  <text x="440" y="92" class="m">hash % 5 versus hash % 6 agree for only about 1 key in 6</text>
+  <text x="440" y="136" class="b">Consistent hashing</text>
+  <text x="440" y="158">Adding D between B and C moves only the keys</text>
+  <text x="440" y="178">that now fall before D: about 1/N of the data</text>
+  <text x="440" y="198" class="m">used by Cassandra, DynamoDB, Redis Cluster</text>
+  <text x="440" y="236" class="m">With vnodes each shard sits at e.g. 100 ring positions;</text><text x="440" y="254" class="m">a new shard takes a thin slice from every other shard.</text>
+</svg>
+<figcaption>Figure 4. The ring. Keys walk to the next shard in one direction.</figcaption>
+</figure>
+<h3>5.4 Directory-based (lookup table)</h3>
+<p>A central map <code>key -&gt; shard</code>. Maximum flexibility (move one customer to another shard, honour "this tenant lives in the EU") at the cost of an extra component that is a bottleneck and single point of failure unless replicated and cached.</p>
+<h3>5.5 Geo-based</h3>
+<p>Shard by region of the user: data residency and low latency, awkward for operations that cross regions. Usually combined with a directory.</p>
+<table>
+  <tr><th>Strategy</th><th>Pros</th><th>Cons</th></tr>
+  <tr><td>Range</td><td>range queries, trivial to add at the end</td><td>hot spots, uneven spread</td></tr>
+  <tr><td>Hash (modulo)</td><td>even, simple</td><td>range scans hit all shards; resharding moves nearly everything</td></tr>
+  <tr><td>Consistent hash</td><td>resharding moves ~1/N</td><td>more complex routing</td></tr>
+  <tr><td>Directory</td><td>flexible, per-key placement</td><td>extra component, extra lookup</td></tr>
+  <tr><td>Geo</td><td>residency, latency</td><td>cross-region pain</td></tr>
+</table>
+
+<h2>6. Choosing the shard key</h2>
+<p>The hardest decision, because changing it later means migrating everything. A good key:</p>
+<ol>
+  <li><strong>High cardinality</strong>: many distinct values (a user id, not a gender or a country).</li>
+  <li><strong>Present in most queries</strong>: if 90% of queries have it in the <code>WHERE</code>, 90% touch one shard. Sharding by <code>user_id</code> and then searching by e-mail means scanning every shard.</li>
+  <li><strong>Even data and load</strong>: watch for whales, a few keys with most of the data. Options: give them their own shard, or sub-shard by <code>(key, bucket)</code>.</li>
+  <li><strong>Stable</strong>: a key that changes (a customer's country) forces a data migration each time. An id that never changes beats an attribute.</li>
+</ol>
+<div class="callout trap"><strong>Trap: sharding by insertion date</strong>
+Looks tidy, but only the newest shard receives writes. You have built partitioning on several machines, not write scaling.</div>
+<p>Composite keys are common in multi-tenant systems: shard by tenant, and keep everything of the tenant together so that all of its joins are local.</p>
+
+<h2>7. The cross-shard problems</h2>
+<h3>7.1 Joins</h3>
+<figure>
+<svg viewBox="0 0 820 250" role="img" aria-label="Co-located versus scattered join">
+  <text x="10" y="20" class="b">Co-location: users and payments sharded by user_id</text>
+  <rect x="10" y="30" width="180" height="60" class="good"/><text x="20" y="52">shard 1</text><text x="20" y="72" class="m">user 7 + their payments</text>
+  <rect x="200" y="30" width="180" height="60" class="good"/><text x="210" y="52">shard 2</text><text x="210" y="72" class="m">user 8 + their payments</text>
+  <text x="400" y="62">the join for one user is local to one shard</text>
+  <text x="10" y="132" class="b">Not co-located: scatter and gather</text>
+  <rect x="10" y="142" width="120" height="50" class="hot"/><text x="20" y="172">shard 1</text>
+  <rect x="140" y="142" width="120" height="50" class="hot"/><text x="150" y="172">shard 2</text>
+  <rect x="270" y="142" width="120" height="50" class="hot"/><text x="280" y="172">shard 3</text>
+  <rect x="440" y="142" width="200" height="50" class="bad"/><text x="450" y="172">app merges the results</text>
+  <text x="10" y="226" class="m">Remedies: shard related tables by the same key (co-location), denormalise, join in the application, replicate small reference tables (countries, types) to every shard.</text>
+</svg>
+<figcaption>Figure 5.</figcaption>
+</figure>
+<h3>7.2 Global uniqueness</h3>
+<p>A <code>UNIQUE</code> constraint works inside one database only. Across shards: a central registry of the unique values, route by the unique value (conflicts with sharding by something else), or accept and repair after the fact. Typical compromise: a small central service owns
+"is this e-mail taken", the shards own everything else.</p>
+<h3>7.3 Ids</h3>
+<p>A database sequence gives each shard the same ids. Alternatives: <strong>UUID v4</strong> (random, not sortable, 128 bits, bad for index locality), <strong>UUID v7 / ULID</strong> (a time prefix, so ids are roughly sortable and index-friendly; native in PostgreSQL 18, a library or your own generator before that),
+<strong>Snowflake-style</strong> 64-bit ids, or a central generator (simple, slower, a single point of failure).</p>
+<figure>
+<svg viewBox="0 0 820 130" role="img" aria-label="Snowflake id layout">
+  <rect x="10" y="30" width="30" height="40" class="box"/><text x="16" y="55">0</text>
+  <rect x="40" y="30" width="400" height="40" class="hot"/><text x="50" y="55">41 bits: milliseconds since an epoch</text>
+  <rect x="440" y="30" width="180" height="40" class="good"/><text x="450" y="55">10 bits: node id</text>
+  <rect x="620" y="30" width="190" height="40" class="box"/><text x="630" y="55">12 bits: sequence</text>
+  <text x="10" y="100" class="m">Sortable by time, 64 bits, unique across nodes because the node id differs; up to 4096 ids per node per millisecond.</text>
+</svg>
+<figcaption>Figure 6.</figcaption>
+</figure>
+<h3>7.4 Transactions across shards</h3>
+<figure>
+<svg viewBox="0 0 820 290" role="img" aria-label="Two-phase commit versus saga">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <text x="10" y="20" class="b">Two-phase commit</text>
+  <rect x="10" y="30" width="150" height="30" class="box"/><text x="20" y="50">coordinator</text>
+  <rect x="260" y="30" width="110" height="30" class="box"/><text x="272" y="50">shard A</text><rect x="400" y="30" width="110" height="30" class="box"/><text x="412" y="50">shard B</text>
+  <path d="M160 40 L258 40" class="ar"/><text x="170" y="32" class="m">1 prepare</text>
+  <path d="M258 52 L162 52" class="ar ret"/><text x="190" y="72" class="m">2 ready</text>
+  <path d="M160 46 L398 46" class="ar"/>
+  <text x="530" y="46">3 commit, 4 acks</text>
+  <text x="10" y="104" class="m">Nearly ACID, but every shard holds locks while waiting, a coordinator crash between 1 and 3 leaves locks stuck, and it is slow (four round trips).</text>
+  <text x="10" y="144" class="b">Saga: local transactions with compensations</text>
+  <rect x="10" y="154" width="240" height="34" class="good"/><text x="20" y="176">1. shard A: debit, record PENDING_OUT</text>
+  <rect x="270" y="154" width="240" height="34" class="good"/><text x="280" y="176">2. shard B: credit, record RECEIVED</text>
+  <rect x="530" y="154" width="280" height="34" class="good"/><text x="540" y="176">3. shard A: PENDING_OUT becomes COMPLETED</text>
+  <path d="M250 171 L268 171" class="ar"/><path d="M510 171 L528 171" class="ar"/>
+  <rect x="270" y="200" width="540" height="34" class="bad"/><text x="280" y="222">failure after step 1: compensate, mark FAILED and reverse the debit</text>
+  <text x="10" y="266" class="m">No global locks, each step is an ordinary local transaction; the price is eventual consistency and designing the compensations. Orchestrated (a state machine) or choreographed (events).</text>
+</svg>
+<figcaption>Figure 7. In large systems sagas (with an outbox for reliable messages and idempotent consumers, kata 4 and 5) win over two-phase commit.</figcaption>
+</figure>
+<h3>7.5 Aggregates and rebalancing</h3>
+<ul>
+  <li><strong>Global aggregates</strong> ("payments today") need a query to every shard and a merge (scatter-gather); for analytics, feed all shards into a separate analytical store and report there.</li>
+  <li><strong>Rebalancing</strong> online, in five steps: dual-write to old and new shard; backfill history; dual-read and compare; switch reads to the new shard; stop dual-writing. For terabytes this is weeks of careful work, which is the strongest argument for choosing consistent hashing early.</li>
+</ul>
+
+<h2>8. Replication versus sharding</h2>
+<p>They solve different problems and are usually combined: <strong>replication</strong> = same data on several servers (read scale, availability, no storage or write scale); <strong>sharding</strong> = different data on different servers (storage and write scale, but each shard still needs its own availability).</p>
+<figure>
+<svg viewBox="0 0 820 190" role="img" aria-label="Three shards each with a primary and two replicas">
+  <g>
+    <text x="40" y="22" class="b">shard 1 (users A)</text><rect x="10" y="30" width="230" height="34" class="hot"/><text x="20" y="52">primary</text><rect x="10" y="68" width="230" height="30" class="good"/><text x="20" y="88">replica</text><rect x="10" y="102" width="230" height="30" class="good"/><text x="20" y="122">replica</text>
+    <text x="300" y="22" class="b">shard 2 (users B)</text><rect x="280" y="30" width="230" height="34" class="hot"/><text x="290" y="52">primary</text><rect x="280" y="68" width="230" height="30" class="good"/><text x="290" y="88">replica</text><rect x="280" y="102" width="230" height="30" class="good"/><text x="290" y="122">replica</text>
+    <text x="570" y="22" class="b">shard 3 (users C)</text><rect x="550" y="30" width="230" height="34" class="hot"/><text x="560" y="52">primary</text><rect x="550" y="68" width="230" height="30" class="good"/><text x="560" y="88">replica</text><rect x="550" y="102" width="230" height="30" class="good"/><text x="560" y="122">replica</text>
+  </g>
+  <text x="10" y="164" class="m">3 shards x (1 primary + 2 replicas) = 9 databases, each holding a third of the data. Replication stays inside a shard, never between shards.</text>
+</svg>
+<figcaption>Figure 8.</figcaption>
+</figure>
+
+<h2>9. Architectures</h2>
+<ul>
+  <li><strong>Application-side sharding</strong>: the application holds the shard map and chooses the connection (a routing <code>DataSource</code>). Full control; every developer has to remember it, and every query needs the key.</li>
+  <li><strong>Middleware / proxy</strong>: the application sees one database; a layer routes. Citus (a PostgreSQL extension with distributed tables), Vitess (sharded MySQL, Kubernetes-native), ShardingSphere, proxies. Simpler application, one more critical component and SQL limitations.</li>
+  <li><strong>Distributed SQL</strong>: CockroachDB, Google Spanner, YugabyteDB. Horizontal scale with ACID transactions provided by the database (consensus per range). The trade-off is write latency (consensus round trips) and operational and cost complexity.</li>
+</ul>
+
+<h2>10. Questions to ask before sharding</h2>
+<ol>
+  <li>Do we really need it? Would partitioning plus replicas plus tuning be enough?</li>
+  <li>Which key, and does 90% of the traffic carry it?</li>
+  <li>How do we enforce global uniqueness?</li>
+  <li>How do cross-shard transactions work (saga, outbox, idempotency)?</li>
+  <li>How do we rebalance?</li>
+  <li>How do we aggregate and report?</li>
+  <li>How do we monitor per-shard health, hot spots and replication lag?</li>
+  <li>How do we roll out schema changes across all shards, online, with rollback?</li>
+</ol>
+
+<h2>11. What it means for JobHunt</h2>
+<ul>
+  <li>JobHunt will never be big enough to shard; <a href="../adr/ADR-000-jobhunt-as-a-learning-lab.md">ADR-000</a> frames the project as a learning lab, and the roadmap's scaling experiments (from block 8) are about reasoning and measuring, not building a sharded database.</li>
+  <li><strong>If a table ever needed partitioning</strong>, the candidate is <code>job_offer</code> (it grows without bound as portals are imported): range by publication date (cheap deletion of expired offers, pruning for "recent offers"), with the primary key extended by the partition column. Decide that only after the numbers
+      (table size, index size, query plans) demand it.</li>
+  <li><strong>If it were ever sharded</strong>, the natural shard key is <code>candidate_id</code> (stable, high cardinality, in almost every query: profile, tracker, alerts); offers are shared reference-like data and would be replicated to every shard rather than sharded.</li>
+  <li>Choices made now that keep that door open: UUID ids (no sequences to collide), modules that talk through ports and ids rather than joins across module tables (the rule in <code>CLAUDE.md</code>), the outbox and idempotent consumers of katas 4 and 5, and no cross-module foreign keys.</li>
+  <li>The real relevance now: read replicas and <code>CloudNativePG</code> on the k3s cluster (replication, failover, backups), and understanding replication lag when a read goes to a replica.</li>
+</ul>
+<p><strong>Worth knowing, deliberately not a kata</strong>: building a routing <code>DataSource</code>, simulating consistent hashing, migrating a partitioned table online (<code>ATTACH</code>/<code>DETACH PARTITION CONCURRENTLY</code>), <code>pg_partman</code>, Citus, logical replication for a zero-downtime migration.</p>
+
+<h2>12. Check yourself</h2>
+<ol>
+  <li>Order the scaling tools: replication, sharding, partitioning, tuning, scaling up. Why is sharding last?</li>
+  <li>Partitioning versus sharding in one sentence each, and in a table.</li>
+  <li>Three sharding strategies with pros and cons.</li>
+  <li>What is consistent hashing and which problem does it solve? What are virtual nodes for?</li>
+  <li>What makes a good shard key? Why is "shard by created_at" usually wrong?</li>
+  <li>What is a hot spot and how do you avoid it?</li>
+  <li>Three ways to generate unique ids in a sharded system.</li>
+  <li>Why are cross-shard joins expensive? Name co-location, denormalisation and reference tables.</li>
+  <li>Saga versus two-phase commit: when which?</li>
+  <li>How do you rebalance online? What is dual-write?</li>
+  <li>Replication versus sharding; why do they usually go together?</li>
+  <li>Streaming versus logical replication.</li>
+  <li>Why must a partitioned table's primary key contain the partition key? What is partition pruning and how do you see it?</li>
+  <li>Name three distributed-SQL systems and how they differ from classic sharding.</li>
+</ol>
+</main>
+</body>
+</html>

@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Theory 2 - Transactions, anomalies, isolation levels, MVCC</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<p class="crumbs"><a href="index.html">Katas</a> / theory 2</p>
+<h1>Theory 2 - Transactions, anomalies, isolation levels, MVCC</h1>
+<p>The foundation for <a href="03-optimistic-locking.html">kata 3</a>, <a href="04-idempotency-keys.html">kata 4</a> and
+<a href="05-skip-locked-queue.html">kata 5</a>. Read this first, then <a href="t3-locks-deadlocks-patterns.html">theory 3</a> (locks and patterns).
+PostgreSQL 17 behaviour is described; other databases differ in the details.</p>
+
+<div class="callout"><strong>Contents</strong>
+1 Why transactions - 2 ACID - 3 The anomalies - 4 Isolation levels (the standard and PostgreSQL) - 5 MVCC internals -
+6 Vacuum, bloat and long transactions - 7 Protecting an invariant: your options - 8 What it means for JobHunt - 9 Check yourself</div>
+
+<h2>1. Why transactions</h2>
+<p>A money transfer is two statements: subtract from A, add to B. If the server dies between them, money has vanished. A transaction makes the
+two statements one unit: either both happen or neither. That is the first layer, <em>atomicity</em>, and it is easy.</p>
+<p>The second layer is the interesting one: what do <em>other</em> clients see while the transaction runs, and what happens when two
+transactions touch the same data at the same time? That is concurrency control, and nearly every subtle bug in a backend lives there.</p>
+
+<h2>2. ACID, one letter at a time</h2>
+<table>
+  <tr><th></th><th>Meaning</th><th>How PostgreSQL does it</th></tr>
+  <tr><td><strong>A</strong>tomicity</td><td>all or nothing</td><td>write-ahead log (WAL): changes are logged before they are applied; on crash recovery committed work is replayed and uncommitted work is dropped</td></tr>
+  <tr><td><strong>C</strong>onsistency</td><td>the database moves from one valid state to another</td><td>constraints (<code>NOT NULL</code>, <code>UNIQUE</code>, <code>CHECK</code>, <code>FOREIGN KEY</code>, exclusion). Business rules that no constraint expresses are <em>your</em> job.</td></tr>
+  <tr><td><strong>I</strong>solation</td><td>concurrent transactions do not see each other's half-finished work</td><td>MVCC snapshots plus locks; the strength is configurable (section 4)</td></tr>
+  <tr><td><strong>D</strong>urability</td><td>after <code>COMMIT</code> the change survives a crash</td><td><code>fsync</code> of the WAL at commit (<code>synchronous_commit = on</code>)</td></tr>
+</table>
+
+<figure>
+<svg viewBox="0 0 820 190" role="img" aria-label="WAL: the client waits only for the log flush, the table page is written later">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/></marker></defs>
+  <g>
+    <rect x="10" y="30" width="120" height="40" class="box"/><text x="22" y="55">BEGIN</text>
+    <rect x="150" y="30" width="150" height="40" class="box"/><text x="160" y="55">UPDATE A -&gt; WAL</text>
+    <rect x="320" y="30" width="150" height="40" class="box"/><text x="330" y="55">UPDATE B -&gt; WAL</text>
+    <rect x="490" y="30" width="150" height="40" class="good"/><text x="500" y="55">COMMIT: fsync WAL</text>
+    <rect x="660" y="30" width="150" height="40" class="box"/><text x="670" y="55">client gets OK</text>
+  </g>
+  <path d="M570 74 L570 120" class="ar"/><text x="400" y="136" class="m">later, in the background: dirty buffers are flushed to the real table pages</text>
+  <text x="10" y="172" class="m">The client waits for one sequential log flush, not for scattered table writes. That is why durable commits can still be fast (about a millisecond).</text>
+</svg>
+<figcaption>Figure 1. The order that makes atomicity and durability cheap.</figcaption>
+</figure>
+<p><code>synchronous_commit = off</code> skips the wait: commits become much faster, and a crash may lose the last few tens of milliseconds of committed
+work (never corrupting the database). Fine for analytics writes, wrong for payments and audit trails.</p>
+
+<h2>3. The anomalies</h2>
+<p>Each anomaly is a concrete way two overlapping transactions go wrong. The pictures read top to bottom in time.</p>
+
+<h3>3.1 Dirty read</h3>
+<p>T2 reads a value T1 wrote but has not committed; T1 then rolls back, so T2 acted on a value that never existed. <strong>PostgreSQL never allows
+this</strong>, at any isolation level.</p>
+
+<h3>3.2 Non-repeatable read</h3>
+<p>Within one transaction the same <code>SELECT</code> returns different values because another transaction committed a change in between.</p>
+
+<h3>3.3 Phantom read</h3>
+<p>Within one transaction the same <code>SELECT ... WHERE</code> returns a different <em>set</em> of rows because another transaction committed an insert or delete that matches the condition.
+Difference: non-repeatable = the same row changed; phantom = rows appeared or disappeared.</p>
+
+<figure>
+<svg viewBox="0 0 820 300" role="img" aria-label="Timelines for non-repeatable read and phantom read">
+  <text x="10" y="20" class="b">Non-repeatable read</text>
+  <text x="120" y="44" class="m">T1</text><text x="330" y="44" class="m">T2</text>
+  <line x1="130" y1="50" x2="130" y2="130" class="life"/><line x1="340" y1="50" x2="340" y2="130" class="life"/>
+  <rect x="20" y="58" width="220" height="24" class="box"/><text x="28" y="75">SELECT balance -&gt; 100</text>
+  <rect x="240" y="86" width="200" height="24" class="box"/><text x="248" y="103">UPDATE to 50, COMMIT</text>
+  <rect x="20" y="114" width="220" height="24" class="bad"/><text x="28" y="131">SELECT balance -&gt; 50 (!)</text>
+  <text x="470" y="20" class="b">Phantom read</text>
+  <line x1="580" y1="50" x2="580" y2="130" class="life"/><line x1="720" y1="50" x2="720" y2="130" class="life"/>
+  <rect x="470" y="58" width="220" height="24" class="box"/><text x="478" y="75">count(balance &gt; 1000) -&gt; 5</text>
+  <rect x="650" y="86" width="160" height="24" class="box"/><text x="658" y="103">INSERT 2000, COMMIT</text>
+  <rect x="470" y="114" width="220" height="24" class="bad"/><text x="478" y="131">count(balance &gt; 1000) -&gt; 6 (!)</text>
+  <text x="10" y="176" class="m">Both are about reading twice. They hurt when a decision made after the first read assumed the data would stay the same.</text>
+  <text x="10" y="200" class="m">A single statement is always consistent in PostgreSQL (it runs on one snapshot); the problem is a sequence of statements.</text>
+  <text x="10" y="236" class="b">What fixes them</text>
+  <text x="10" y="258" class="m">REPEATABLE READ (one snapshot for the whole transaction), or lock the rows you decide on (FOR UPDATE / FOR SHARE), or fold the check into one statement.</text>
+</svg>
+<figcaption>Figure 2.</figcaption>
+</figure>
+
+<h3>3.4 Lost update</h3>
+<p>Two transactions read the same value, each computes a new value from it, and both write. The second write overwrites the first. This is the most
+common concurrency bug in applications. With balance 100, subtracting 30 and 50 in parallel should give 20; the result is 70 or 50, depending on who writes last.</p>
+<figure>
+<svg viewBox="0 0 820 250" role="img" aria-label="Lost update on a balance">
+  <text x="120" y="20" class="m">T1</text><text x="400" y="20" class="m">T2</text><text x="620" y="20" class="m">row balance</text>
+  <line x1="130" y1="28" x2="130" y2="230" class="life"/><line x1="410" y1="28" x2="410" y2="230" class="life"/><line x1="660" y1="28" x2="660" y2="230" class="life"/>
+  <text x="20" y="52">read 100</text><text x="420" y="76">read 100</text>
+  <text x="20" y="108">write 100 - 30 = 70, commit</text><rect x="600" y="92" width="120" height="22" class="good"/><text x="610" y="108">70</text>
+  <text x="420" y="152">write 100 - 50 = 50, commit</text><rect x="600" y="136" width="120" height="22" class="bad"/><text x="610" y="152">50 (should be 20)</text>
+  <text x="20" y="210" class="m">Cure: a single atomic statement (SET balance = balance - 30), a row lock, or a version check. See kata 3 and theory 3.</text>
+</svg>
+<figcaption>Figure 3. The read happens in one place, the write in another, and nothing links them.</figcaption>
+</figure>
+
+<h3>3.5 Write skew</h3>
+<p>The treacherous one. Two transactions read an overlapping set of rows, check an invariant against it, and then update <em>different</em> rows. Each is
+correct alone; together they break the invariant. Classic example: "at least one doctor must stay on call". Both doctors see two on call, both go off call.</p>
+<figure>
+<svg viewBox="0 0 820 270" role="img" aria-label="Write skew: both doctors leave">
+  <text x="120" y="20" class="m">T1 (doctor 1)</text><text x="460" y="20" class="m">T2 (doctor 2)</text>
+  <line x1="170" y1="28" x2="170" y2="250" class="life"/><line x1="520" y1="28" x2="520" y2="250" class="life"/>
+  <rect x="20" y="40" width="300" height="24" class="box"/><text x="28" y="57">count(on_call) -&gt; 2, OK to leave</text>
+  <rect x="370" y="72" width="300" height="24" class="box"/><text x="378" y="89">count(on_call) -&gt; 2, OK to leave</text>
+  <rect x="20" y="110" width="300" height="24" class="box"/><text x="28" y="127">UPDATE doctor 1 SET on_call = false; COMMIT</text>
+  <rect x="370" y="142" width="300" height="24" class="box"/><text x="378" y="159">UPDATE doctor 2 SET on_call = false; COMMIT</text>
+  <rect x="200" y="190" width="420" height="28" class="bad"/><text x="212" y="209" class="b">nobody is on call: the invariant is broken</text>
+  <text x="20" y="246" class="m">They wrote different rows, so row-level conflict detection never fired. Snapshot isolation does not catch this.</text>
+</svg>
+<figcaption>Figure 4. Write skew. Booking systems ("one slot per room", "balance across two accounts must stay positive") have the same shape.</figcaption>
+</figure>
+
+<h2>4. Isolation levels</h2>
+<h3>4.1 What the SQL standard says</h3>
+<table>
+  <tr><th>Level</th><th>Dirty read</th><th>Non-repeatable</th><th>Phantom</th></tr>
+  <tr><td>Read Uncommitted</td><td>possible</td><td>possible</td><td>possible</td></tr>
+  <tr><td>Read Committed</td><td>no</td><td>possible</td><td>possible</td></tr>
+  <tr><td>Repeatable Read</td><td>no</td><td>no</td><td>possible</td></tr>
+  <tr><td>Serializable</td><td>no</td><td>no</td><td>no</td></tr>
+</table>
+<p>That table is a lowest common denominator. It says nothing about lost update or write skew, and real databases implement the levels differently.</p>
+
+<h3>4.2 What PostgreSQL really does</h3>
+<table>
+  <tr><th>Level you request</th><th>What you get</th></tr>
+  <tr><td>Read Uncommitted</td><td>the same as Read Committed (no dirty reads)</td></tr>
+  <tr><td><strong>Read Committed</strong> (default)</td><td>every <em>statement</em> sees a snapshot taken when that statement started. Two statements in one transaction can see different data.</td></tr>
+  <tr><td>Repeatable Read</td><td>the whole <em>transaction</em> sees one snapshot taken at its first statement (snapshot isolation). No phantoms either, which is stronger than the standard. If you try to update a row that someone else changed since your snapshot, you get <code>40001 could not serialize access due to concurrent update</code> and must retry.</td></tr>
+  <tr><td>Serializable</td><td>snapshot isolation plus detection of dangerous read/write dependencies (SSI). The result is as if transactions ran one after another. The price: some transactions are aborted with <code>40001</code> and the application <strong>must retry</strong>.</td></tr>
+</table>
+<figure>
+<svg viewBox="0 0 820 200" role="img" aria-label="What each PostgreSQL isolation level protects against">
+  <g font-size="13">
+    <text x="190" y="22" class="b">dirty read</text><text x="290" y="22" class="b">non-repeatable</text><text x="420" y="22" class="b">phantom</text><text x="520" y="22" class="b">lost update</text><text x="640" y="22" class="b">write skew</text>
+    <text x="10" y="58" class="b">Read Committed</text>
+    <rect x="180" y="38" width="90" height="28" class="good"/><rect x="280" y="38" width="120" height="28" class="bad"/><rect x="410" y="38" width="90" height="28" class="bad"/><rect x="510" y="38" width="110" height="28" class="bad"/><rect x="630" y="38" width="100" height="28" class="bad"/>
+    <text x="10" y="102" class="b">Repeatable Read</text>
+    <rect x="180" y="82" width="90" height="28" class="good"/><rect x="280" y="82" width="120" height="28" class="good"/><rect x="410" y="82" width="90" height="28" class="good"/><rect x="510" y="82" width="110" height="28" class="good"/><rect x="630" y="82" width="100" height="28" class="bad"/>
+    <text x="10" y="146" class="b">Serializable</text>
+    <rect x="180" y="126" width="90" height="28" class="good"/><rect x="280" y="126" width="120" height="28" class="good"/><rect x="410" y="126" width="90" height="28" class="good"/><rect x="510" y="126" width="110" height="28" class="good"/><rect x="630" y="126" width="100" height="28" class="good"/>
+  </g>
+  <text x="10" y="186" class="m">green = prevented, red = possible. "Lost update" at Read Committed is prevented only for single-statement updates or when you lock/version the row yourself.</text>
+</svg>
+<figcaption>Figure 5. The honest PostgreSQL matrix. Note that Repeatable Read still allows write skew.</figcaption>
+</figure>
+
+<h3>4.3 Choosing a level</h3>
+<ul>
+  <li><strong>Read Committed</strong> is right for most web code. Fast, few conflicts. You protect the specific invariants that need it with locks, versions or constraints.</li>
+  <li><strong>Repeatable Read</strong> is for reports and long reads that need a consistent picture across several queries. Expect <code>40001</code> on writes; retry.</li>
+  <li><strong>Serializable</strong> is for rules that are costly to break and hard to express as a constraint (booking, balances across rows). You buy simplicity (no explicit locking) with
+      retries and some throughput.</li>
+</ul>
+<div class="callout trap"><strong>Trap: raising the level is not free correctness</strong>
+Any level above Read Committed can abort your transaction. If the code does not catch <code>40001</code> and retry the <em>whole</em> transaction, you have turned
+silent data corruption into visible errors. That is progress, but not a finished design.</div>
+
+<h2>5. MVCC: how readers avoid blocking writers</h2>
+<p>PostgreSQL does not overwrite a row in place. Every row version (a <em>tuple</em>) carries two transaction ids: <code>xmin</code>, the transaction that created it, and
+<code>xmax</code>, the transaction that deleted or replaced it (0 while it is alive). An <code>UPDATE</code> is therefore "mark the old version dead, insert a new version".</p>
+
+<figure>
+<svg viewBox="0 0 820 260" role="img" aria-label="UPDATE creates a new row version; a reader with an older snapshot still sees the old one">
+  <text x="10" y="20" class="b">Before: balance 100, created by transaction 10</text>
+  <rect x="10" y="30" width="420" height="30" class="box"/><text x="20" y="50">balance=100   xmin=10   xmax=0</text>
+  <text x="10" y="92" class="b">T1 (xid 20) runs UPDATE balance = 50, not yet committed</text>
+  <rect x="10" y="102" width="420" height="30" class="hot"/><text x="20" y="122">balance=100   xmin=10   xmax=20  (old version, "dying")</text>
+  <rect x="10" y="138" width="420" height="30" class="good"/><text x="20" y="158">balance=50    xmin=20   xmax=0   (new version)</text>
+  <text x="460" y="122">T2 started before T1 committed:</text><text x="460" y="142" class="m">xmin=10 is committed and xmax=20 is not visible to T2</text><text x="460" y="158" class="m">-&gt; T2 sees balance = 100. It is not blocked.</text>
+  <text x="460" y="188">A new transaction after T1 commits:</text><text x="460" y="208" class="m">xmax=20 is now visible -&gt; old version hidden,</text><text x="460" y="224" class="m">new version visible -&gt; sees balance = 50.</text>
+  <text x="10" y="248" class="m">You can look at this yourself: SELECT xmin, xmax, ctid, * FROM accounts;</text>
+</svg>
+<figcaption>Figure 6. Row versions. DELETE only sets xmax; the row stays physically until VACUUM.</figcaption>
+</figure>
+<p><strong>Visibility rule</strong>, in one line: a tuple is visible to a snapshot if its <code>xmin</code> is committed (or is your own transaction) and its <code>xmax</code> is
+not (or is 0). The snapshot is, roughly, "the list of transactions that count as committed for me". For Read Committed it is retaken for every statement; for Repeatable
+Read and Serializable once per transaction.</p>
+<p>Two writers on the same row still block each other: the second <code>UPDATE</code> waits for the first to finish. If the first commits, the second either re-evaluates
+its <code>WHERE</code> on the new version (Read Committed) or fails with a serialization error (Repeatable Read and up). That behaviour is exactly why a conditional
+<code>UPDATE ... WHERE balance &gt;= 100</code> is safe at Read Committed and a read-then-write is not.</p>
+
+<div class="callout"><strong>Pros and cons of MVCC</strong>
+Readers never block and never are blocked; you get snapshot isolation for free; read-heavy loads scale. The cost: dead tuples to clean up, every update writes a full new version
+(and new index entries, unless it qualifies as a HOT update: no indexed column changed, and room on the same page), and more storage than in-place schemes.</div>
+
+<h2>6. Vacuum, bloat and long transactions</h2>
+<p>Dead tuples cannot be removed while some running transaction might still need to see them. <code>VACUUM</code> (usually run by autovacuum) removes tuples that no active snapshot can see
+and marks their space for reuse. Consequences:</p>
+<ul>
+  <li><strong>A long-running or forgotten transaction blocks cleanup for the whole database.</strong> Tuples older than its snapshot must be kept; tables and indexes bloat. The
+      classic cause is a <code>BEGIN</code> left open in a console, or an application that holds a transaction across a slow remote call.</li>
+  <li><code>VACUUM FULL</code> rewrites the table and needs an <code>ACCESS EXCLUSIVE</code> lock; plain <code>VACUUM</code> does not block normal traffic.</li>
+  <li>Finding the offenders: <code>SELECT pid, now() - xact_start AS age, state, query FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY age DESC;</code></li>
+  <li>Index-only scans need pages marked "all visible", which is also what VACUUM maintains (theory 1).</li>
+</ul>
+<div class="callout ok"><strong>For JobHunt</strong>
+Keep transactions short and never hold one across a call to a portal or to an LLM (the importer and AI blocks). Set <code>idle_in_transaction_session_timeout</code> on the database in
+the k3s deployment so a stuck client cannot pin the cleanup horizon.</div>
+
+<h2>7. Protecting an invariant: the options</h2>
+<p>When a rule involves more than one row or more than one request, there are several tools. The katas use several of them; know the whole menu.</p>
+<table>
+  <tr><th>Tool</th><th>Idea</th><th>Good for</th><th>Watch out for</th></tr>
+  <tr><td>Atomic single statement</td><td><code>UPDATE ... SET x = x - 30 WHERE x &gt;= 30</code></td><td>counters, balances, stock</td><td>you learn "0 rows" but not why</td></tr>
+  <tr><td>Constraint (unique, check, FK, exclusion)</td><td>let the database refuse the bad state</td><td>uniqueness, no overlapping bookings</td><td>cross-row sums and counts are not expressible</td></tr>
+  <tr><td>Optimistic version check</td><td><code>WHERE version = ?</code></td><td>edit-then-save, long think time, low contention</td><td>retries under contention</td></tr>
+  <tr><td>Row lock (<code>SELECT FOR UPDATE</code>)</td><td>serialize writers on the row you decide about</td><td>read-decide-write on one row</td><td>waiting, deadlocks, long lock hold times</td></tr>
+  <tr><td>Lock a parent / "materialise the conflict"</td><td>lock a row that represents the shared resource (the room, the doctors table row, a per-key advisory lock)</td><td>write skew when you cannot lock the rows you did not write</td><td>coarser than necessary</td></tr>
+  <tr><td>Serializable isolation</td><td>let SSI detect it</td><td>complex invariants, fewer code paths to reason about</td><td>must retry on <code>40001</code>; some throughput loss</td></tr>
+  <tr><td>Advisory lock</td><td>application-level named lock</td><td>"only one worker runs this job"</td><td>not tied to data; you must release/scope it</td></tr>
+</table>
+<p>Fixing the doctor example, concretely: (1) lock every row the check reads with <code>SELECT ... FOR UPDATE</code> before counting, so the second transaction waits and then sees one doctor left; (2)
+use <code>SERIALIZABLE</code> and retry; (3) keep a single "department" row and lock it; (4) express it as a constraint if the schema allows. All four are valid, with different costs.</p>
+
+<h2>8. What this means for JobHunt</h2>
+<ul>
+  <li><strong>Kata 3</strong> prevents a lost update on the candidate profile with a version, and compares it with a row lock.</li>
+  <li><strong>Kata 4</strong> turns "the client retried" into a unique-key race that the database resolves.</li>
+  <li><strong>Kata 5</strong> uses row locks with <code>SKIP LOCKED</code> so that two workers never take the same job.</li>
+  <li>Later: the tracker (ADR-006) moves applications between stages; a rule such as "at most one offer in state ACCEPTED per candidate" is a write-skew candidate and a good place to try a partial unique index or Serializable.</li>
+</ul>
+<p>Not implemented, but worth reading about: two-phase commit and distributed transactions (the reason the project later prefers an outbox over them), snapshot export for consistent backups, and logical decoding.</p>
+
+<h2>9. Check yourself</h2>
+<ol>
+  <li>Describe a dirty read with two sessions. Why can it never happen in PostgreSQL?</li>
+  <li>Non-repeatable read versus phantom read.</li>
+  <li>A lost update scenario with two transactions; give three different fixes.</li>
+  <li>What is write skew and why does Repeatable Read not stop it? Give an example other than doctors.</li>
+  <li>What is the default isolation level and what exactly does it guarantee?</li>
+  <li>How does PostgreSQL's Repeatable Read differ from the SQL standard's?</li>
+  <li>What is SSI and what must the application do when it is used?</li>
+  <li>Explain MVCC in five sentences. What are <code>xmin</code> and <code>xmax</code>?</li>
+  <li>Why do long transactions cause bloat?</li>
+  <li>Why is <code>UPDATE ... WHERE balance &gt;= 100</code> safe at Read Committed, while "SELECT then UPDATE" is not?</li>
+</ol>
+</main>
+</body>
+</html>
