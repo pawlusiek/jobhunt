@@ -34,9 +34,10 @@ Per <code>CLAUDE.md</code>: one issue, one PR, a branch named <code>feat/&lt;iss
   <tr><td>4</td><td><a href="04-idempotency-keys.html">Idempotency keys</a></td><td>profile</td><td>to open</td><td>A-G (one transaction, advisory lock, natural idempotency, two transactions, no stored body, in-memory, serializable)</td><td>2-3 d</td></tr>
   <tr><td>5</td><td><a href="05-skip-locked-queue.html">A job queue with SKIP LOCKED</a></td><td>alerts</td><td>to open</td><td>A-I (naive, FOR UPDATE, SKIP LOCKED + lease, lock held during work, batch, leader, per-key order, LISTEN/NOTIFY, reaper)</td><td>3 d</td></tr>
 </table>
-<p>Kata numbers follow the plan of the course topics: 2 (search with GIN and partial indexes), 6 (anomalies and deadlocks), 7 (parallel import in Java),
-8 and 9 (partitioning and a sharding simulation) are planned for later. Kata 2 of the roadmap (offers domain) is issue
-<a href="https://github.com/pawlusiek/jobhunt/issues/4">#4</a> and is separate from this numbering.</p>
+<div class="callout rule"><strong>Scope rule</strong>
+Katas exercise only the techniques that are most commonly used in practice. Complex or rarer topics (full-text and GIN search, partitioning, sharding, exotic
+index types, distributed locks) are covered in the theory pages only: explained, with diagrams, and listed under "worth knowing", but not turned into exercises.
+The offers domain kata (roadmap kata 2) is issue <a href="https://github.com/pawlusiek/jobhunt/issues/4">#4</a> and is separate from this numbering.</div>
 
 <h2>Order that makes sense</h2>
 <ol>

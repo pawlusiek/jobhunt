@@ -289,8 +289,8 @@ value.</p>
 <figcaption>Figure 7. BRIN only makes sense when physical order correlates with the column (append-only timestamps).</figcaption>
 </figure>
 <div class="callout ok"><strong>For JobHunt</strong>
-Offers search will need GIN twice: a <code>tsvector</code> for the description and an array/JSONB structure for skills. Treat that as a
-later kata (the roadmap's search block). BRIN would only be justified for an append-only, very large event table, which JobHunt
+Offers search will need GIN twice: a <code>tsvector</code> for the description and an array/JSONB structure for skills. This stays theory
+here; it is built as feature work in the roadmap's search block, not as a kata. BRIN would only be justified for an append-only, very large event table, which JobHunt
 does not have yet. Mention it in an ADR if it ever does.</div>
 
 <h2>9. Partial, covering, expression and unique indexes</h2>
@@ -379,11 +379,11 @@ materialised page-boundary table, and search-engine style "approximate total" co
   <li>(kata 1) a covering variant and its <code>Heap Fetches</code> before and after <code>VACUUM</code>.</li>
   <li>An expression index on <code>LOWER(email)</code> and the three ways to get case-insensitive uniqueness (expression index, <code>citext</code>, normalise on write).</li>
   <li>A partial index on "active" offers, once the offers table exists.</li>
-  <li>A GIN index on a skills array and a <code>tsvector</code> column, with a speed comparison against <code>LIKE '%java%'</code> on 100&nbsp;000 rows.</li>
   <li>Flip a plan on purpose: change the selectivity of a predicate until the planner moves from Index Scan to Bitmap to Seq Scan, and explain each switch.</li>
   <li>Break the statistics: load rows without <code>ANALYZE</code>, watch the estimate go wrong, then fix it.</li>
 </ul>
-<p><strong>Not implemented in any kata</strong>, but worth knowing exists: hash indexes, GiST/PostGIS, BRIN on a huge table, multicolumn GIN via
+<p><strong>Theory only, deliberately not a kata</strong> (rarer or more complex; read and understand, do not drill): GIN for skills arrays, JSONB and full-text search
+(<code>tsvector</code> + GIN, compared with <code>LIKE '%java%'</code> on 100&nbsp;000 rows if you are curious), hash indexes, GiST/PostGIS, BRIN on a huge table, multicolumn GIN via
 <code>btree_gin</code>, and index-skip-scan emulation (loose index scan) for "distinct per group" queries.</p>
 
 <h2>14. Check yourself</h2>
