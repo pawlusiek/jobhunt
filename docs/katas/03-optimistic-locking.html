@@ -133,21 +133,24 @@ bypasses the protection. Note where this matters in the PR.</div>
 <h2>3. Implement it several ways</h2>
 <p>The same behaviour can be built on very different mechanisms. Put the "save with a precondition" step behind one out port
 and write each mechanism as its own adapter strategy. <strong>One data-driven concurrency spec runs against every
-strategy</strong> (a <code>where:</code> table with the strategy as a parameter). The first two are required, the rest are for
-learning.</p>
+strategy</strong> (a <code>where:</code> table with the strategy as a parameter). A and B are required; D is the optional comparison with a row lock. The other variants are listed below as theory only.</p>
 <table>
   <tr><th>#</th><th>Strategy</th><th>How it works</th><th>What you learn</th></tr>
   <tr><td>A</td><td>JPA <code>@Version</code>, expected version copied into the entity</td><td>Hibernate adds <code>AND version = ?</code> to the <code>UPDATE</code> and throws on 0 rows.</td><td>The framework way; the "wrong version" trap above; the extra <code>SELECT</code>.</td></tr>
   <tr><td>B</td><td>Explicit conditional <code>UPDATE ... WHERE id = ? AND version = ?</code> (native or <code>@Modifying</code> query) returning the affected row count</td><td>0 rows means conflict <em>or</em> missing id: you must tell them apart (a second query, or <code>RETURNING</code> plus a lookup).</td><td>No hidden magic, one statement, and the "why did it fail" problem.</td></tr>
-  <tr><td>C</td><td>Compare a value instead of a counter: <code>WHERE updated_at = ?</code> or a hash of the editable fields</td><td>Same atomic condition, different token.</td><td>Why a timestamp token is weaker (clock resolution, two updates in the same microsecond) and what a content hash does better and worse.</td></tr>
-  <tr><td>D</td><td>Pessimistic: <code>SELECT ... FOR UPDATE</code> in one transaction, check the version in Java, then update</td><td>The second writer waits for the first to commit, then sees the new version and fails the check.</td><td>The difference you were asked about: waiting vs failing. Look at what the second request does in <code>pg_stat_activity</code> / <code>pg_locks</code> while it waits.</td></tr>
-  <tr><td>E</td><td>Pessimistic with the weaker <code>FOR NO KEY UPDATE</code></td><td>Same as D but does not block other transactions that only take a foreign-key share lock on the row.</td><td>The lock-mode matrix; why <code>FOR UPDATE</code> is stronger than you usually need.</td></tr>
-  <tr><td>F</td><td>Optimistic with a server-side retry for "safe" patches</td><td>On conflict, reload and re-apply the same patch when the changed fields do not overlap.</td><td>Field-level merge vs whole-row conflict; when automatic merging is wrong (two people edited the same field).</td></tr>
-</table>
+    <tr><td>D</td><td>Pessimistic: <code>SELECT ... FOR UPDATE</code> in one transaction, check the version in Java, then update</td><td>The second writer waits for the first to commit, then sees the new version and fails the check.</td><td>The difference you were asked about: waiting vs failing. Look at what the second request does in <code>pg_stat_activity</code> / <code>pg_locks</code> while it waits.</td></tr>
+    </table>
 <p>For each strategy note in the PR: number of SQL statements for one update, what a conflicting request does (fails
 immediately or waits), what the client sees, and how it behaves under 20 concurrent writers to the same row. A tiny
 throughput test (20 threads, 200 updates, count successes and conflicts) makes the optimistic-versus-pessimistic trade-off
 visible in numbers instead of words.</p>
+<div class="callout"><strong>Worth knowing, deliberately not part of the kata</strong>
+Rarer or more exotic approaches. Read them, do not implement them (see the scope rule in the index):
+<ul>
+  <li><strong>C</strong> Compare a value instead of a counter: <code>WHERE updated_at = ?</code> or a hash of the editable fields <em>(what you would learn: Why a timestamp token is weaker (clock resolution, two updates in the same microsecond) and what a content hash does better and worse.)</em></li>
+  <li><strong>E</strong> Pessimistic with the weaker <code>FOR NO KEY UPDATE</code> <em>(what you would learn: The lock-mode matrix; why <code>FOR UPDATE</code> is stronger than you usually need.)</em></li>
+  <li><strong>F</strong> Optimistic with a server-side retry for "safe" patches <em>(what you would learn: Field-level merge vs whole-row conflict; when automatic merging is wrong (two people edited the same field).)</em></li>
+</ul></div>
 
 <h2>4. Specs to write (first)</h2>
 <ul class="check">

@@ -128,17 +128,21 @@ With the single-transaction design the retry waits inside the database until the
 If you <em>catch</em> a duplicate-key exception in Java and carry on in the same transaction, PostgreSQL has already aborted it ("current transaction is aborted"). That is the reason to prefer <code>ON CONFLICT DO NOTHING</code> over try/catch.</div>
 
 <h2>3. Implement it several ways</h2>
-<p>Same port, same specs, different strategy classes. A and B are required; the others are the learning.</p>
+<p>Same port, same specs, different strategy classes. A and C are required; D is an optional comparison. The other variants are listed below as theory only.</p>
 <table>
   <tr><th>#</th><th>Variant</th><th>What you learn</th></tr>
   <tr><td>A</td><td>One transaction: key insert (<code>ON CONFLICT DO NOTHING</code>) + use case + store response</td><td>The reference. Race resolved by the unique index; the loser waits.</td></tr>
-  <tr><td>B</td><td>Same, but the loser does not wait: take a <code>pg_try_advisory_xact_lock(hash(key))</code> first and answer <code>409</code> at once when it fails</td><td>Waiting vs rejecting; advisory locks; hash collisions of the 64-bit lock key.</td></tr>
-  <tr><td>C</td><td>No key table at all: make the operation naturally idempotent, <code>INSERT ... ON CONFLICT (email) DO NOTHING RETURNING</code> and return the existing candidate when the same e-mail with the same data arrives again</td><td>What "natural" idempotency gives (and when it is wrong: same e-mail, different name is a real conflict, and which response is "the first one's"?).</td></tr>
+    <tr><td>C</td><td>No key table at all: make the operation naturally idempotent, <code>INSERT ... ON CONFLICT (email) DO NOTHING RETURNING</code> and return the existing candidate when the same e-mail with the same data arrives again</td><td>What "natural" idempotency gives (and when it is wrong: same e-mail, different name is a real conflict, and which response is "the first one's"?).</td></tr>
   <tr><td>D</td><td>Two transactions: commit <code>IN_PROGRESS</code> first, do the work, then mark <code>DONE</code>; recover keys stuck in <code>IN_PROGRESS</code> after a timeout</td><td>Crash windows; leases; why single-transaction is simpler. Write the failure test: kill the work between the two commits.</td></tr>
-  <tr><td>E</td><td>Do not store the body; on replay return the <em>current</em> state of the created resource</td><td>Smaller storage vs a replay that can differ from the original response (the candidate was edited since).</td></tr>
-  <tr><td>F</td><td>An in-memory map (<code>ConcurrentHashMap.putIfAbsent</code>)</td><td>Write it to see it pass in one JVM, then run <em>two application contexts</em> against one database in a test and watch it fail. Cheap, memorable, and the reason variant A exists.</td></tr>
-  <tr><td>G</td><td>Serializable isolation with retry, no unique key: read the key, insert it, let SSI abort the loser</td><td>How the detection differs from a unique index; <code>40001</code> retry; cost.</td></tr>
-</table>
+      </table>
+<div class="callout"><strong>Worth knowing, deliberately not part of the kata</strong>
+Rarer or more exotic approaches. Read them, do not implement them (see the scope rule in the index):
+<ul>
+  <li><strong>B</strong> Same, but the loser does not wait: take a <code>pg_try_advisory_xact_lock(hash(key))</code> first and answer <code>409</code> at once when it fails <em>(what you would learn: Waiting vs rejecting; advisory locks; hash collisions of the 64-bit lock key.)</em></li>
+  <li><strong>E</strong> Do not store the body; on replay return the <em>current</em> state of the created resource <em>(what you would learn: Smaller storage vs a replay that can differ from the original response (the candidate was edited since).)</em></li>
+  <li><strong>F</strong> An in-memory map (<code>ConcurrentHashMap.putIfAbsent</code>) <em>(what you would learn: Write it to see it pass in one JVM, then run <em>two application contexts</em> against one database in a test and watch it fail. Cheap, memorable, and the reason variant A exists.)</em></li>
+  <li><strong>G</strong> Serializable isolation with retry, no unique key: read the key, insert it, let SSI abort the loser <em>(what you would learn: How the detection differs from a unique index; <code>40001</code> retry; cost.)</em></li>
+</ul></div>
 
 <h2>4. Specs to write</h2>
 <ul class="check">

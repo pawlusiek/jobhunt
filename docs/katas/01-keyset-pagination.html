@@ -129,19 +129,23 @@ accepted as if it were valid.</div>
 <h2>3. Implement it several ways</h2>
 <p>You learn most from writing the same thing differently and comparing. Hide the pagination behind one out port and put
 each variant in its own adapter class (or a switch in one test fixture), so that the <strong>same specs and the same
-measurements</strong> run against every variant. Do them in this order; the first two are the required ones.</p>
+measurements</strong> run against every variant. A and B are required; D and E are recommended comparisons. The letters keep the numbering of the full list; the other variants are listed below as theory only.</p>
 <table>
   <tr><th>#</th><th>Variant</th><th>What you learn</th></tr>
   <tr><td>A</td><td><code>OFFSET</code> baseline, no index</td><td>The "before" numbers and the Sort node. Keep it as a test-only adapter.</td></tr>
   <tr><td>B</td><td>Keyset with a row-value comparison and the composite index</td><td>The reference solution; index range condition in the plan.</td></tr>
-  <tr><td>C</td><td>Keyset with the expanded condition <code>a &lt; x OR (a = x AND b &lt; y)</code></td><td>Whether your PostgreSQL version turns it into the same index range. Compare buffers with B.</td></tr>
-  <tr><td>D</td><td>The same query once as a Spring Data derived / JPQL method, once as a native query, once with <code>JdbcClient</code></td><td>What each costs in code and in mapping; whether row-value comparison is even expressible in JPQL (it often is not, which is a real argument for native SQL here).</td></tr>
+    <tr><td>D</td><td>The same query once as a Spring Data derived / JPQL method, once as a native query, once with <code>JdbcClient</code></td><td>What each costs in code and in mapping; whether row-value comparison is even expressible in JPQL (it often is not, which is a real argument for native SQL here).</td></tr>
   <tr><td>E</td><td>Covering index: add <code>INCLUDE (...)</code> with the columns the list actually returns</td><td>Index Only Scan, <code>Heap Fetches</code>, the dependence on the visibility map and <code>VACUUM</code>. Measure the price: a bigger index and slower writes.</td></tr>
-  <tr><td>F</td><td>Previous page (a backward cursor): reverse the comparison and the sort, then reverse the result in memory</td><td>Why keyset needs the index to be readable in both directions.</td></tr>
-  <tr><td>G</td><td>Optional: sort by another column (for example <code>full_name</code>) with its own index</td><td>One index per sort order; why "sort by anything" is expensive.</td></tr>
-</table>
+    </table>
 <p>Write one comparison table at the end of <code>docs/perf/keyset-pagination.md</code>: variant, plan, buffers, time, lines of
 code, and one sentence on when you would pick it.</p>
+<div class="callout"><strong>Worth knowing, deliberately not part of the kata</strong>
+Rarer or more exotic approaches. Read them, do not implement them (see the scope rule in the index):
+<ul>
+  <li><strong>C</strong> Keyset with the expanded condition <code>a &lt; x OR (a = x AND b &lt; y)</code> <em>(what you would learn: Whether your PostgreSQL version turns it into the same index range. Compare buffers with B.)</em></li>
+  <li><strong>F</strong> Previous page (a backward cursor): reverse the comparison and the sort, then reverse the result in memory <em>(what you would learn: Why keyset needs the index to be readable in both directions.)</em></li>
+  <li><strong>G</strong> Optional: sort by another column (for example <code>full_name</code>) with its own index <em>(what you would learn: One index per sort order; why "sort by anything" is expensive.)</em></li>
+</ul></div>
 
 <h2>4. Measure it</h2>
 <p>The point of the kata is the numbers, not the code. Put them in <code>docs/perf/keyset-pagination.md</code>.</p>

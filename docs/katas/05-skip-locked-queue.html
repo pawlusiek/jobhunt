@@ -113,7 +113,7 @@ If the lease is computed with the application clock on one pod and compared with
 With several workers and <code>SKIP LOCKED</code> there is no global FIFO: job 8 can finish before job 7. If order per key matters (alerts for the same candidate in order), you need a per-key mechanism (one worker per key via an advisory lock or a partition by key), not a global one.</div>
 
 <h2>3. Implement it several ways</h2>
-<p>Put the claim behind one out port so the same worker and the same specs run against every strategy. A, B and C are the required comparison; they teach more than the rest together.</p>
+<p>Put the claim behind one out port so the same worker and the same specs run against every strategy. A, B and C are the required comparison; they teach more than the rest together. D and E are optional; the other variants are listed below as theory only.</p>
 <table>
   <tr><th>#</th><th>Variant</th><th>What you learn</th></tr>
   <tr><td>A</td><td>Naive: <code>SELECT</code> the first pending row, then <code>UPDATE</code> it</td><td>Write the "no job processed twice" spec first and watch it <strong>fail</strong> with 4 workers. This is the bug the whole kata is about.</td></tr>
@@ -121,12 +121,16 @@ With several workers and <code>SKIP LOCKED</code> there is no global FIFO: job 8
   <tr><td>C</td><td>Claim-and-mark in one statement with <code>SKIP LOCKED</code> and a lease</td><td>The reference solution; throughput grows with workers.</td></tr>
   <tr><td>D</td><td>Hold the row lock during processing (one long transaction, no <code>PROCESSING</code> state, no lease)</td><td>Crash handling is free (the connection dies), but connections and transactions are held for the full duration of the work; measure pool exhaustion.</td></tr>
   <tr><td>E</td><td>Batch claim (<code>LIMIT 10</code>) and process a batch per round trip</td><td>Fewer round trips vs head-of-line blocking and a larger loss when a worker dies; the lease must cover the whole batch.</td></tr>
-  <tr><td>F</td><td>A single leader: one poller takes a <code>pg_try_advisory_lock</code> and hands out work, other instances stay idle</td><td>When "only one instance runs this" is enough, and the failover story (what releases the lock?).</td></tr>
-  <tr><td>G</td><td>Fair per-key ordering: an advisory lock on <code>hashtext(candidate_id)</code> so that one candidate's alerts are processed in order</td><td>Ordering versus parallelism; lock-key collisions.</td></tr>
-  <tr><td>H</td><td>Wake workers with <code>LISTEN/NOTIFY</code> instead of (or besides) polling</td><td>Latency without a busy loop; why NOTIFY is only a hint, never the source of truth.</td></tr>
-  <tr><td>I</td><td>Reaper job instead of "expired lease counts as claimable": a scheduled statement that moves expired <code>PROCESSING</code> rows back to <code>PENDING</code></td><td>Where recovery logic lives; the reaper itself runs on several instances (what stops them colliding?).</td></tr>
-</table>
+        </table>
 <p>For B versus C write one throughput test: 2&nbsp;000 jobs with a simulated 5 ms of work, 1/2/4/8 workers, jobs per second and the total time. Put the table in the PR; seeing the numbers is what makes <code>SKIP LOCKED</code> stick.</p>
+<div class="callout"><strong>Worth knowing, deliberately not part of the kata</strong>
+Rarer or more exotic approaches. Read them, do not implement them (see the scope rule in the index):
+<ul>
+  <li><strong>F</strong> A single leader: one poller takes a <code>pg_try_advisory_lock</code> and hands out work, other instances stay idle <em>(what you would learn: When "only one instance runs this" is enough, and the failover story (what releases the lock?).)</em></li>
+  <li><strong>G</strong> Fair per-key ordering: an advisory lock on <code>hashtext(candidate_id)</code> so that one candidate's alerts are processed in order <em>(what you would learn: Ordering versus parallelism; lock-key collisions.)</em></li>
+  <li><strong>H</strong> Wake workers with <code>LISTEN/NOTIFY</code> instead of (or besides) polling <em>(what you would learn: Latency without a busy loop; why NOTIFY is only a hint, never the source of truth.)</em></li>
+  <li><strong>I</strong> Reaper job instead of "expired lease counts as claimable": a scheduled statement that moves expired <code>PROCESSING</code> rows back to <code>PENDING</code> <em>(what you would learn: Where recovery logic lives; the reaper itself runs on several instances (what stops them colliding?).)</em></li>
+</ul></div>
 
 <h2>4. Specs to write</h2>
 <ul class="check">

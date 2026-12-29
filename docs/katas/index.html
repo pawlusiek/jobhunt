@@ -29,10 +29,10 @@ Per <code>CLAUDE.md</code>: one issue, one PR, a branch named <code>feat/&lt;iss
 <h2>Katas</h2>
 <table>
   <tr><th>#</th><th>Kata</th><th>Module</th><th>Issue</th><th>Variants</th><th>Estimate</th></tr>
-  <tr><td>1</td><td><a href="01-keyset-pagination.html">Keyset pagination and an index that serves it</a></td><td>profile</td><td><a href="https://github.com/pawlusiek/jobhunt/issues/6">#6</a></td><td>A-G (offset, keyset, expanded OR, JPA/native/JdbcClient, covering, backward cursor, second sort order)</td><td>2 d</td></tr>
-  <tr><td>3</td><td><a href="03-optimistic-locking.html">Optimistic locking for PATCH</a></td><td>profile</td><td><a href="https://github.com/pawlusiek/jobhunt/issues/3">#3</a></td><td>A-F (@Version, explicit UPDATE, timestamp/hash token, FOR UPDATE, FOR NO KEY UPDATE, retry/merge)</td><td>2 d</td></tr>
-  <tr><td>4</td><td><a href="04-idempotency-keys.html">Idempotency keys</a></td><td>profile</td><td>to open</td><td>A-G (one transaction, advisory lock, natural idempotency, two transactions, no stored body, in-memory, serializable)</td><td>2-3 d</td></tr>
-  <tr><td>5</td><td><a href="05-skip-locked-queue.html">A job queue with SKIP LOCKED</a></td><td>alerts</td><td>to open</td><td>A-I (naive, FOR UPDATE, SKIP LOCKED + lease, lock held during work, batch, leader, per-key order, LISTEN/NOTIFY, reaper)</td><td>3 d</td></tr>
+  <tr><td>1</td><td><a href="01-keyset-pagination.html">Keyset pagination and an index that serves it</a></td><td>profile</td><td><a href="https://github.com/pawlusiek/jobhunt/issues/6">#6</a></td><td>A, B required; D, E recommended (offset, keyset, JPA/native/JdbcClient, covering index)</td><td>2 d</td></tr>
+  <tr><td>3</td><td><a href="03-optimistic-locking.html">Optimistic locking for PATCH</a></td><td>profile</td><td><a href="https://github.com/pawlusiek/jobhunt/issues/3">#3</a></td><td>A, B required; D optional (@Version, explicit UPDATE, FOR UPDATE for comparison)</td><td>2 d</td></tr>
+  <tr><td>4</td><td><a href="04-idempotency-keys.html">Idempotency keys</a></td><td>profile</td><td>to open</td><td>A, C required; D optional (one transaction, natural idempotency via unique key, two transactions)</td><td>2-3 d</td></tr>
+  <tr><td>5</td><td><a href="05-skip-locked-queue.html">A job queue with SKIP LOCKED</a></td><td>alerts</td><td>to open</td><td>A, B, C required; D, E optional (naive, FOR UPDATE, SKIP LOCKED + lease, lock held during work, batch claim)</td><td>3 d</td></tr>
 </table>
 <div class="callout rule"><strong>Scope rule</strong>
 Katas exercise only the techniques that are most commonly used in practice. Complex or rarer topics (full-text and GIN search, partitioning, sharding, exotic
